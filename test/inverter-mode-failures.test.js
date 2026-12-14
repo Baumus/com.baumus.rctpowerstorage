@@ -31,7 +31,9 @@ function fixture(mode, failedStep, error) {
     default_use_grid_power_enabled: false,
     max_grid_charge_power: 500,
   };
-  const conn = { connect: jest.fn(), write: jest.fn(), close: jest.fn() };
+  const conn = {
+    connect: jest.fn(), write: jest.fn(), close: jest.fn(), cache: { entries: new Map() }, query: jest.fn(),
+  };
   if (failedStep === 0) conn.connect.mockRejectedValue(error);
   if (failedStep > 0) {
     for (let i = 1; i < failedStep; i++) conn.write.mockResolvedValueOnce();
@@ -41,6 +43,11 @@ function fixture(mode, failedStep, error) {
   const device = Object.assign(new Battery(), {
     log: jest.fn(),
     getStoreValue: jest.fn(),
+    setStoreValue: jest.fn(),
+    unsetWarning: jest.fn(),
+    setWarning: jest.fn(),
+    homey: { __: (key) => key },
+    getData: () => ({ id: 'battery' }),
     getSetting: (key) => settings[key],
     setCapSOCStrategy: jest.fn(),
     setUnavailable: jest.fn(),
@@ -51,6 +58,8 @@ function fixture(mode, failedStep, error) {
     log: jest.fn(),
     error: jest.fn(),
     getCapabilityValue: () => true,
+    getData: () => ({ id: 'optimizer' }),
+    setStoreValue: jest.fn(),
     getSetting: () => '',
     getSettingOrDefault: (key, fallback) => fallback,
     getDeviceById: () => device,

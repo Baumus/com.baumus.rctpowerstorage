@@ -4,6 +4,7 @@ const { filterCurrentAndFutureIntervals } = require('../time-scheduling-core');
 const { INTERVAL_MINUTES } = require('../constants');
 
 async function fetchPricesFromTibber(host) {
+  const epoch = host.controlEpoch;
   try {
     // Simple circuit breaker to avoid hammering Tibber when unreachable.
     if (!host._tibberCircuit) {
@@ -84,6 +85,7 @@ async function fetchPricesFromTibber(host) {
     const today = priceInfo.today || [];
     const tomorrow = priceInfo.tomorrow || [];
 
+    if (epoch !== host.controlEpoch) return false;
     const nowDate = new Date();
     // Include current and future intervals using pure function
     host.priceCache = filterCurrentAndFutureIntervals(
@@ -105,6 +107,7 @@ async function fetchPricesFromTibber(host) {
     host._tibberCircuit.nextAllowedAt = 0;
     return true;
   } catch (error) {
+    if (epoch !== host.controlEpoch) return false;
     if (typeof host.error === 'function') host.error('Error fetching prices:', error);
 
     if (typeof host.setCapabilityValueIfChanged === 'function') {

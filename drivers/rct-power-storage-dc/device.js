@@ -1,5 +1,6 @@
 'use strict';
 
+const modeControl = require('./mode-control');
 const RCTDevice = require('../../lib/rct-device');
 const { Identifier, SOCStrategy } = require('../../lib/rctjavalib/datagram');
 
@@ -315,7 +316,11 @@ class MyDevice extends RCTDevice {
   }
 
   // Set Inverter to disable battery discharge mode
-  async disableBatteryDischarge() {
+  async disableBatteryDischarge(control) {
+    return modeControl.apply(this, (guard) => this.writeDischargeLock(guard), control);
+  }
+
+  async writeDischargeLock(guard) {
     this.log('disableBatteryDischarge called');
     const isEnabled = await this.getSetting('enable_inverter_management');
     if (!isEnabled) {
@@ -325,13 +330,16 @@ class MyDevice extends RCTDevice {
     let step = 'connection';
     try {
       await this.ensureConnection({ throwOnError: true });
+      if (guard && !await guard.before()) return;
+      const write = guard ? guard.write : this.conn.write.bind(this.conn);
       // Set the inverter to disable battery discharge mode
       step = 'strategy';
-      await this.conn.write(Identifier.POWER_MNG_SOC_STRATEGY, SOCStrategy.EXTERNAL);
+      await write(Identifier.POWER_MNG_SOC_STRATEGY, SOCStrategy.EXTERNAL);
       step = 'external power';
-      await this.conn.write(Identifier.POWER_MNG_BATTERY_POWER_EXTERN_W, 0);
+      await write(Identifier.POWER_MNG_BATTERY_POWER_EXTERN_W, 0);
       step = 'grid power';
-      await this.conn.write(Identifier.POWER_MNG_USE_GRID_POWER_ENABLE, true);
+      await write(Identifier.POWER_MNG_USE_GRID_POWER_ENABLE, true);
+      if (guard && !guard.current()) return;
       step = 'SOC reporting';
       await this.setCapSOCStrategy(SOCStrategy.toString(SOCStrategy.EXTERNAL));
     } catch (error) {
@@ -345,7 +353,11 @@ class MyDevice extends RCTDevice {
   }
 
   // Set Inverter to enable solar charging mode
-  async enableDefaultOperatingMode() {
+  async enableDefaultOperatingMode(control) {
+    return modeControl.apply(this, (guard) => this.writeDefaultMode(guard), control);
+  }
+
+  async writeDefaultMode(guard) {
     this.log('enableDefaultOperatingMode called');
     const isEnabled = await this.getSetting('enable_inverter_management');
     if (!isEnabled) {
@@ -358,13 +370,16 @@ class MyDevice extends RCTDevice {
     let step = 'connection';
     try {
       await this.ensureConnection({ throwOnError: true });
+      if (guard && !await guard.before()) return;
+      const write = guard ? guard.write : this.conn.write.bind(this.conn);
       // Set the inverter to enable solar charging mode
       step = 'strategy';
-      await this.conn.write(Identifier.POWER_MNG_SOC_STRATEGY, Object.entries(SOCStrategy).find(([_, value]) => SOCStrategy.toString(value) === defaultSocStrategy)?.[1] ?? null);
+      await write(Identifier.POWER_MNG_SOC_STRATEGY, Object.entries(SOCStrategy).find(([_, value]) => SOCStrategy.toString(value) === defaultSocStrategy)?.[1] ?? null);
       step = 'external power';
-      await this.conn.write(Identifier.POWER_MNG_BATTERY_POWER_EXTERN_W, defaultMaxGridChargePower);
+      await write(Identifier.POWER_MNG_BATTERY_POWER_EXTERN_W, defaultMaxGridChargePower);
       step = 'grid power';
-      await this.conn.write(Identifier.POWER_MNG_USE_GRID_POWER_ENABLE, defaultUseGridPowerEnabled);
+      await write(Identifier.POWER_MNG_USE_GRID_POWER_ENABLE, defaultUseGridPowerEnabled);
+      if (guard && !guard.current()) return;
       step = 'SOC reporting';
       await this.setCapSOCStrategy(defaultSocStrategy);
     } catch (error) {
@@ -378,7 +393,11 @@ class MyDevice extends RCTDevice {
   }
 
   // Set Inverter to enable grid charging mode
-  async enableGridCharging() {
+  async enableGridCharging(control) {
+    return modeControl.apply(this, (guard) => this.writeGridCharge(guard), control);
+  }
+
+  async writeGridCharge(guard) {
     this.log('enableGridCharging called');
     const isEnabled = await this.getSetting('enable_inverter_management');
     if (!isEnabled) {
@@ -389,13 +408,16 @@ class MyDevice extends RCTDevice {
     let step = 'connection';
     try {
       await this.ensureConnection({ throwOnError: true });
+      if (guard && !await guard.before()) return;
+      const write = guard ? guard.write : this.conn.write.bind(this.conn);
       // Set the inverter to enable grid charging mode
       step = 'strategy';
-      await this.conn.write(Identifier.POWER_MNG_SOC_STRATEGY, SOCStrategy.EXTERNAL);
+      await write(Identifier.POWER_MNG_SOC_STRATEGY, SOCStrategy.EXTERNAL);
       step = 'external power';
-      await this.conn.write(Identifier.POWER_MNG_BATTERY_POWER_EXTERN_W, -1 * maxGridPower);
+      await write(Identifier.POWER_MNG_BATTERY_POWER_EXTERN_W, -1 * maxGridPower);
       step = 'grid power';
-      await this.conn.write(Identifier.POWER_MNG_USE_GRID_POWER_ENABLE, true);
+      await write(Identifier.POWER_MNG_USE_GRID_POWER_ENABLE, true);
+      if (guard && !guard.current()) return;
       step = 'SOC reporting';
       await this.setCapSOCStrategy(SOCStrategy.toString(SOCStrategy.EXTERNAL));
     } catch (error) {
