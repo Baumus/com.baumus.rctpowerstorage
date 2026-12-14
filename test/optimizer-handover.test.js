@@ -233,7 +233,7 @@ describe('Energy Optimizer tile', function() {
     expect(host.fetchPricesFromTibber).toHaveBeenCalledTimes(2);
   });
 
-  test.each([false, true])('OFF → ON → OFF during release (ON persistence blocked: %s)', async (blocked) => {
+  async function checkRapidToggle(blocked) {
     const {
       boot, conn, values, store,
     } = fixture();
@@ -279,7 +279,10 @@ describe('Energy Optimizer tile', function() {
     const restarted = await boot();
     expect(restarted.caps.onoff).toBe(false);
     expect(conn.write.mock.calls).toEqual(normal);
-  });
+  }
+
+  test('OFF → ON → OFF during release after ON persisted', () => checkRapidToggle(false));
+  test('OFF → ON → OFF during release while ON persistence blocked', () => checkRapidToggle(true));
 
   test('disconnect on OFF stays visible; reconnect, repeat and restart cannot overwrite manual control', async function() {
     const {
