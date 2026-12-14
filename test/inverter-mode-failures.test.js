@@ -1,7 +1,9 @@
+/* eslint-env jest */
+
 'use strict';
 
-jest.mock('homey', () => ({ Device: class {}, Driver: class {} }), { virtual: true });
-jest.mock('../lib/rctjavalib/connection', () => ({ getPooledConnection: jest.fn() }), { virtual: true });
+jest.mock('homey', () => ({ Device: jest.fn(), Driver: jest.fn() }), { virtual: true });
+jest.mock('../lib/rctjavalib/connection', () => ({ getPooledConnection: jest.fn() }));
 jest.mock('../lib/rctjavalib/datagram', () => ({
   Identifier: {
     POWER_MNG_SOC_STRATEGY: 'strategy',
@@ -9,7 +11,7 @@ jest.mock('../lib/rctjavalib/datagram', () => ({
     POWER_MNG_USE_GRID_POWER_ENABLE: 'grid',
   },
   SOCStrategy: { INTERNAL: 0, EXTERNAL: 1, toString: (value) => ['Internal', 'External'][value] },
-}), { virtual: true });
+}));
 jest.mock('../drivers/energy-optimizer/strategy-execution-core', () => ({
   ...jest.requireActual('../drivers/energy-optimizer/strategy-execution-core'),
   decideBatteryMode: jest.fn(),
@@ -20,20 +22,6 @@ const Battery = require('../drivers/rct-power-storage-dc/device');
 const Driver = require('../drivers/rct-power-storage-dc/driver');
 const Optimizer = require('../drivers/energy-optimizer/device');
 const { decideBatteryMode } = require('../drivers/energy-optimizer/strategy-execution-core');
-
-const actions = {};
-beforeAll(async () => {
-  const driver = new Driver();
-  driver.log = jest.fn();
-  driver.homey = {
-    flow: {
-      getDeviceTriggerCard: jest.fn(),
-      getConditionCard: () => ({ registerRunListener: jest.fn() }),
-      getActionCard: (id) => ({ registerRunListener: (fn) => { actions[id] = fn; } }),
-    },
-  };
-  await driver.onInit();
-});
 
 function fixture(mode, failedStep, error) {
   const settings = {
@@ -88,6 +76,25 @@ describe.each([
   ['NORMAL', 'enable_default_operating_mode', 0, 100, false],
   ['CONSTANT', 'disable_battery_discharge', 1, 0, true],
 ])('%s', (mode, card, strategy, power, grid) => {
+  async function setupActions() {
+    const actions = {};
+    const driver = new Driver();
+    driver.log = jest.fn();
+    driver.homey = {
+      flow: {
+        getDeviceTriggerCard: jest.fn(),
+        getConditionCard: () => ({ registerRunListener: jest.fn() }),
+        getActionCard: (id) => ({
+          registerRunListener: (fn) => {
+            actions[id] = fn;
+          },
+        }),
+      },
+    };
+    await driver.onInit();
+    return actions;
+  }
+
   const writes = [['strategy', strategy], ['power', power], ['grid', grid]];
   const cases = [0, 1, 2, 3].flatMap((step) => [
     [step, 'EHOSTUNREACH'], [step, 'ETIMEDOUT'], [step, 'VERIFY_MISMATCH'], [step, 'BATTERY_NOT_NORMAL'],
@@ -97,7 +104,7 @@ describe.each([
     const error = Object.assign(new Error(code), { code });
     for (const route of ['flow', 'optimizer']) {
       const { conn, device, host } = fixture(mode, step, error);
-      const action = route === 'flow' ? actions[card]({ device }) : host.executeOptimizationStrategy();
+      const action = route === 'flow' ? (await setupActions())[card]({ device }) : host.executeOptimizationStrategy();
       if (code === 'BATTERY_NOT_NORMAL') {
         await expect(action).rejects.toBe(error);
         expect(device.setUnavailable).not.toHaveBeenCalled();
@@ -128,7 +135,7 @@ describe.each([
     expect(host.setCapabilityValueIfChanged).toHaveBeenLastCalledWith('optimizer_status', expect.stringContaining('status.error'));
   });
 
-  test('reporting failures do not replace the inverter cause', async () => {
+  test('reporting failures do not replace the inverter cause', async function() {
     const error = new Error('timeout');
     const { host, device } = fixture(mode, 3, error);
     device.setUnavailable.mockRejectedValue(new Error('unavailable failed'));
@@ -136,14 +143,14 @@ describe.each([
     await expect(host.executeOptimizationStrategy()).rejects.toMatchObject({ cause: error });
   });
 
-  test('successful Flow completes in order', async () => {
+  test('successful Flow completes in order', async function() {
     const { device, conn } = fixture(mode);
-    await expect(actions[card]({ device })).resolves.toBeUndefined();
+    await expect((await setupActions())[card]({ device })).resolves.toBeUndefined();
     expect(conn.write.mock.calls).toEqual(writes);
     expect(device.setCapSOCStrategy.mock.invocationCallOrder[0]).toBeGreaterThan(conn.write.mock.invocationCallOrder[2]);
   });
 
-  test('successful startup publishes mode after all writes', async () => {
+  test('successful startup publishes mode after all writes', async function() {
     const { device, host, conn } = fixture(mode);
     await host.startOptimizer();
     expect(conn.write.mock.calls).toEqual(writes);

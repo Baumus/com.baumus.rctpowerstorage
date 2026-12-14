@@ -340,7 +340,7 @@ class MyDevice extends RCTDevice {
         this.log(`Battery not in normal operation - discharge lock skipped: ${error.message}`);
         throw error;
       }
-      return this.reportModeFailure(error, step);
+      await this.reportModeFailure(error, step);
     }
   }
 
@@ -373,7 +373,7 @@ class MyDevice extends RCTDevice {
         this.log(`Battery not in normal operation - default mode skipped: ${error.message}`);
         throw error;
       }
-      return this.reportModeFailure(error, step);
+      await this.reportModeFailure(error, step);
     }
   }
 
@@ -404,7 +404,7 @@ class MyDevice extends RCTDevice {
         this.log(`Battery not in normal operation - grid charging skipped: ${error.message}`);
         throw error;
       }
-      return this.reportModeFailure(error, step);
+      await this.reportModeFailure(error, step);
     }
   }
 

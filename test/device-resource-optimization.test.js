@@ -1,3 +1,5 @@
+/* eslint-env jest */
+
 'use strict';
 
 // Allow requiring Homey SDK classes in plain Node tests
