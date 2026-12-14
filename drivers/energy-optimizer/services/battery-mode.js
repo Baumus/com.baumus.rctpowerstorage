@@ -15,7 +15,7 @@ async function applyBatteryMode(host, batteryDevice, decision) {
 
   switch (mode) {
     case BATTERY_MODE.CHARGE:
-      host.log(`✅ CHARGE INTERVAL ACTIVE (index ${intervalIndex})`);
+      host.log(`CHARGE requested (index ${intervalIndex})`);
       host.log(`   → ${reason}`);
 
       if (typeof batteryDevice.enableGridCharging === 'function') {
@@ -27,7 +27,7 @@ async function applyBatteryMode(host, batteryDevice, decision) {
           await host.logBatteryModeChange(mode, priceInfo);
         }
       } else {
-        host.error('❌ Battery device does not have enableGridCharging method');
+        throw new Error('Battery device does not have enableGridCharging method');
       }
       break;
 
@@ -44,7 +44,7 @@ async function applyBatteryMode(host, batteryDevice, decision) {
           await host.logBatteryModeChange(mode, priceInfo);
         }
       } else {
-        host.error('❌ Battery device does not have enableDefaultOperatingMode method');
+        throw new Error('Battery device does not have enableDefaultOperatingMode method');
       }
       break;
 
@@ -61,7 +61,7 @@ async function applyBatteryMode(host, batteryDevice, decision) {
           await host.logBatteryModeChange(mode);
         }
       } else {
-        host.error('❌ Battery device does not have disableBatteryDischarge method');
+        throw new Error('Battery device does not have disableBatteryDischarge method');
       }
       break;
 

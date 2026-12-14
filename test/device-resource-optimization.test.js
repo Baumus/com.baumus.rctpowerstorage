@@ -1,3 +1,5 @@
+/* eslint-env jest */
+
 'use strict';
 
 // Allow requiring Homey SDK classes in plain Node tests
@@ -666,7 +668,7 @@ describe('EnergyOptimizerDevice resource optimization', () => {
         dischargeIntervals: [],
       };
 
-      await optimizer.executeOptimizationStrategy();
+      await expect(optimizer.executeOptimizationStrategy()).rejects.toThrow('error.battery_not_found');
 
       const expected = new Date('2024-01-15T06:15:00.000Z').toLocaleString('en', {
         year: 'numeric',
@@ -707,7 +709,7 @@ describe('EnergyOptimizerDevice resource optimization', () => {
         dischargeIntervals: [],
       };
 
-      await optimizer.executeOptimizationStrategy();
+      await expect(optimizer.executeOptimizationStrategy()).rejects.toThrow('error.battery_not_found');
 
       expect(optimizer.setCapabilityValueIfChanged).toHaveBeenCalledWith('next_charge_start', 'status.no_cheap_slots');
     });

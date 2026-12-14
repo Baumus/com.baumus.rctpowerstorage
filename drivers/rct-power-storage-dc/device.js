@@ -292,6 +292,28 @@ class MyDevice extends RCTDevice {
     });
   }
 
+  async reportModeFailure(error, step) {
+    if (this.conn) {
+      try {
+        this.conn.close();
+      } catch (closeError) {
+        this.log('Error closing connection:', closeError);
+      }
+      this.conn = null;
+    }
+    const result = step === 'connection' || step === 'strategy' ? 'unknown' : 'partial';
+    const failure = new Error(`Inverter mode ${result} at ${step}: ${error.message}`, { cause: error });
+    failure.code = error.code;
+    try {
+      await this.setUnavailable(error.code === 'EHOSTUNREACH'
+        ? `The target device ${this.getSetting('DeviceIP')}:${this.getSetting('DevicePort')} is unreachable.`
+        : 'Device is currently unavailable due to an error.');
+    } catch (statusError) {
+      this.log('Error reporting unavailable device:', statusError);
+    }
+    throw failure;
+  }
+
   // Set Inverter to disable battery discharge mode
   async disableBatteryDischarge() {
     this.log('disableBatteryDischarge called');
@@ -300,30 +322,25 @@ class MyDevice extends RCTDevice {
       throw new Error('Inverter Management is disabled. Enable it in the device settings to use this action.');
     }
 
+    let step = 'connection';
     try {
       await this.ensureConnection({ throwOnError: true });
       // Set the inverter to disable battery discharge mode
+      step = 'strategy';
       await this.conn.write(Identifier.POWER_MNG_SOC_STRATEGY, SOCStrategy.EXTERNAL);
-      await this.setCapSOCStrategy(SOCStrategy.toString(SOCStrategy.EXTERNAL));
+      step = 'external power';
       await this.conn.write(Identifier.POWER_MNG_BATTERY_POWER_EXTERN_W, 0);
+      step = 'grid power';
       await this.conn.write(Identifier.POWER_MNG_USE_GRID_POWER_ENABLE, true);
+      step = 'SOC reporting';
+      await this.setCapSOCStrategy(SOCStrategy.toString(SOCStrategy.EXTERNAL));
     } catch (error) {
       this.log('Error setting disable battery discharge mode:', error);
       if (error.code === 'BATTERY_NOT_NORMAL') {
         this.log(`Battery not in normal operation - discharge lock skipped: ${error.message}`);
         throw error;
       }
-      if (this.conn) {
-        try {
-          this.conn.close();
-        } catch (e) {}
-        this.conn = null;
-      }
-      if (error.code === 'EHOSTUNREACH') {
-        await this.setUnavailable(`The target device ${this.getSetting('DeviceIP')}:${this.getSetting('DevicePort')} is unreachable.`);
-      } else {
-        await this.setUnavailable('Device is currently unavailable due to an error.');
-      }
+      await this.reportModeFailure(error, step);
     }
   }
 
@@ -338,30 +355,25 @@ class MyDevice extends RCTDevice {
     const defaultSocStrategy = await this.getSetting('default_soc_strategy');
     const defaultUseGridPowerEnabled = await this.getSetting('default_use_grid_power_enabled');
 
+    let step = 'connection';
     try {
       await this.ensureConnection({ throwOnError: true });
       // Set the inverter to enable solar charging mode
+      step = 'strategy';
       await this.conn.write(Identifier.POWER_MNG_SOC_STRATEGY, Object.entries(SOCStrategy).find(([_, value]) => SOCStrategy.toString(value) === defaultSocStrategy)?.[1] ?? null);
-      await this.setCapSOCStrategy(defaultSocStrategy);
+      step = 'external power';
       await this.conn.write(Identifier.POWER_MNG_BATTERY_POWER_EXTERN_W, defaultMaxGridChargePower);
+      step = 'grid power';
       await this.conn.write(Identifier.POWER_MNG_USE_GRID_POWER_ENABLE, defaultUseGridPowerEnabled);
+      step = 'SOC reporting';
+      await this.setCapSOCStrategy(defaultSocStrategy);
     } catch (error) {
       this.log('Error setting enable solar charging mode:', error);
       if (error.code === 'BATTERY_NOT_NORMAL') {
         this.log(`Battery not in normal operation - default mode skipped: ${error.message}`);
         throw error;
       }
-      if (this.conn) {
-        try {
-          this.conn.close();
-        } catch (e) {}
-        this.conn = null;
-      }
-      if (error.code === 'EHOSTUNREACH') {
-        await this.setUnavailable(`The target device ${this.getSetting('DeviceIP')}:${this.getSetting('DevicePort')} is unreachable.`);
-      } else {
-        await this.setUnavailable('Device is currently unavailable due to an error.');
-      }
+      await this.reportModeFailure(error, step);
     }
   }
 
@@ -374,30 +386,25 @@ class MyDevice extends RCTDevice {
     }
     const maxGridPower = await this.getSetting('max_grid_charge_power');
 
+    let step = 'connection';
     try {
       await this.ensureConnection({ throwOnError: true });
       // Set the inverter to enable grid charging mode
+      step = 'strategy';
       await this.conn.write(Identifier.POWER_MNG_SOC_STRATEGY, SOCStrategy.EXTERNAL);
-      await this.setCapSOCStrategy(SOCStrategy.toString(SOCStrategy.EXTERNAL));
+      step = 'external power';
       await this.conn.write(Identifier.POWER_MNG_BATTERY_POWER_EXTERN_W, -1 * maxGridPower);
+      step = 'grid power';
       await this.conn.write(Identifier.POWER_MNG_USE_GRID_POWER_ENABLE, true);
+      step = 'SOC reporting';
+      await this.setCapSOCStrategy(SOCStrategy.toString(SOCStrategy.EXTERNAL));
     } catch (error) {
       this.log('Error setting enable grid charging mode:', error);
       if (error.code === 'BATTERY_NOT_NORMAL') {
         this.log(`Battery not in normal operation - grid charging skipped: ${error.message}`);
         throw error;
       }
-      if (this.conn) {
-        try {
-          this.conn.close();
-        } catch (e) {}
-        this.conn = null;
-      }
-      if (error.code === 'EHOSTUNREACH') {
-        await this.setUnavailable(`The target device ${this.getSetting('DeviceIP')}:${this.getSetting('DevicePort')} is unreachable.`);
-      } else {
-        await this.setUnavailable('Device is currently unavailable due to an error.');
-      }
+      await this.reportModeFailure(error, step);
     }
   }
 
