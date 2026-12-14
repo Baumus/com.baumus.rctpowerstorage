@@ -232,8 +232,9 @@ async function executeOptimizationStrategy(host) {
 
   if (!batteryDevice) {
     host.error(`Battery device not found with ID: ${batteryDeviceId}`);
-    await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__('error.battery_not_found'));
-    return;
+    const message = host.homey.__('error.battery_not_found');
+    await host.setCapabilityValueIfChanged('optimizer_status', message);
+    throw new Error(message);
   }
 
   const currentSocPercent = host.getCapabilitySafe(batteryDevice, 'measure_battery');
@@ -293,7 +294,7 @@ async function executeOptimizationStrategy(host) {
       gridPowerW: gridPower,
       solarPowerW: solarProductionW,
       batteryPowerW: (typeof batteryPower === 'number' && Number.isFinite(batteryPower)) ? batteryPower : null,
-      decisionMode: decision.mode,
+      decisionMode: decision.mode === BATTERY_MODE.IDLE ? decision.mode : null,
       decisionReason: decision.reason,
       source: 'strategy-execution',
       updatedAt: now.toISOString(),
@@ -311,12 +312,20 @@ async function executeOptimizationStrategy(host) {
 
     // Store current mode for next comparison
     host.lastBatteryMode = decision.mode;
+    if (typeof host.updateLiveEnergyState === 'function') {
+      host.updateLiveEnergyState({ decisionMode: decision.mode });
+    }
 
     // Update battery status in current strategy (energy cost may have changed)
     await host.updateBatteryStatus(batteryDevice);
   } catch (error) {
     host.error('Error executing optimization strategy:', error);
-    await host.setCapabilityValueIfChanged('optimizer_status', `${host.homey.__('status.error')}: ${error.message}`);
+    try {
+      await host.setCapabilityValueIfChanged('optimizer_status', `${host.homey.__('status.error')}: ${error.message}`);
+    } catch (statusError) {
+      host.error('Error reporting optimization failure:', statusError);
+    }
+    throw error;
   }
 }
 

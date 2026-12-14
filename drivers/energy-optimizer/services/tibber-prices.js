@@ -96,10 +96,6 @@ async function fetchPricesFromTibber(host) {
       host.log(`✅ Fetched ${host.priceCache.length} price intervals (from ${host.priceCache.length > 0 ? new Date(host.priceCache[0].startsAt).toLocaleString() : 'N/A'})`);
     }
 
-    if (typeof host.setCapabilityValueIfChanged === 'function') {
-      await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__('status.active'));
-    }
-
     if (typeof host.setAvailable === 'function') {
       await host.setAvailable();
     }
