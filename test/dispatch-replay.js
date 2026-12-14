@@ -1,9 +1,44 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const { compileFunction } = require('node:vm');
 const lpSolver = require('../lib/javascript-lp-solver/src/main');
 const { optimizeStrategyWithLp } = require('../drivers/energy-optimizer/optimizer-core');
 const { decideBatteryMode } = require('../drivers/energy-optimizer/strategy-execution-core');
+
+const current = { optimizeStrategyWithLp, decideBatteryMode };
+const audit = 'd983a7f6f6ee222b4e9da9ace3a2ac877961bbf8';
+const replacement = 'e0c0e73f00ab795d6f55af2773b1fc0282c04068';
+
+function loadReconstruction() {
+  const git = (...args) => execFileSync('git', ['--no-replace-objects', '-C', __dirname, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, GIT_ALLOW_PROTOCOL: '', GIT_OPTIONAL_LOCKS: '0' },
+  });
+  const solver = '../lib/javascript-lp-solver';
+  assert.equal(git('-C', solver, 'rev-parse', 'HEAD').trim(), replacement, 'Wrong reconstruction solver');
+  assert.equal(git('-C', solver, 'status', '--porcelain', '--', 'src'), '', 'Modified solver sources');
+
+  // Load the pinned CommonJS graph separately, never resolving into candidate modules.
+  const modules = new Map();
+  function resolve(name) {
+    assert(modules.has(name), 'Unexpected audit dependency');
+    return modules.get(name);
+  }
+  ['constants', 'sunrise-core', 'optimizer-core', 'strategy-execution-core'].forEach((name) => {
+    const filename = `${audit}:drivers/energy-optimizer/${name}.js`;
+    const source = git('cat-file', 'blob', filename);
+    const target = { exports: {} };
+    // Share Date with the caller for the execution core's instanceof check under Jest.
+    compileFunction(source, ['module', 'require', 'Date'], { filename })(target, resolve, Date);
+    modules.set(`./${name}`, target.exports);
+  });
+  return {
+    optimizeStrategyWithLp: resolve('./optimizer-core').optimizeStrategyWithLp,
+    decideBatteryMode: resolve('./strategy-execution-core').decideBatteryMode,
+  };
+}
 
 const eta = 0.9;
 const tariff = 0.07;
@@ -71,14 +106,14 @@ function execute(slot, energy, mode, hours) {
   };
 }
 
-function plan(slots) {
+function plan(slots, dispatch) {
   const horizon = slots.slice(0, 22);
   const prices = horizon.map(({
     index, intervalOfDay, startsAt, total,
   }) => ({
     index, intervalOfDay, startsAt, total,
   }));
-  const strategy = optimizeStrategyWithLp(prices, {
+  const strategy = dispatch.optimizeStrategyWithLp(prices, {
     batteryCapacity: capacity,
     currentSoc: reserve / capacity,
     targetSoc: 1,
@@ -97,9 +132,9 @@ function plan(slots) {
 
 const modes = { N: 'NORMAL', C: 'CHARGE', H: 'CONSTANT' };
 
-function replay(slots, trace) {
+function replay(slots, trace, dispatch = current) {
   assert(slots.every((s) => Number.isFinite(s.total)), 'Missing price');
-  const { prices, strategy } = trace ? {} : plan(slots);
+  const { prices, strategy } = trace ? {} : plan(slots, dispatch);
   let energy = reserve;
   let lastMode = 'NORMAL';
   let actions = '';
@@ -121,7 +156,7 @@ function replay(slots, trace) {
       apply(slot, 'NORMAL', 1);
       return;
     }
-    const mode = trace ? modes[trace[index]] : decideBatteryMode({
+    const mode = trace ? modes[trace[index]] : dispatch.decideBatteryMode({
       now: new Date(Date.parse(slot.startsAt) + delay * 3600000),
       intervalMinutes: 60,
       priceCache: prices,
@@ -198,10 +233,11 @@ function perfectBound(slots) {
   return base + result.result;
 }
 
-function compare(number) {
+function compare(number, reconstructed) {
   const slots = day(number);
   const normal = replay(slots, 'N'.repeat(22));
   const frozen = replay(slots, frozenTrace(number));
+  const auditReconstruction = replay(slots, null, reconstructed);
   const candidate = replay(slots);
   const bound = perfectBound(slots);
   return {
@@ -209,8 +245,10 @@ function compare(number) {
     profile: profiles[number % profiles.length],
     normal,
     frozen,
+    auditReconstruction,
     candidate,
     bound,
+    vsAuditReconstruction: candidate.bill - auditReconstruction.bill,
     vsNormal: candidate.bill - normal.bill,
     vsFrozen: candidate.bill - frozen.bill,
     gap: candidate.bill - bound,
@@ -219,11 +257,13 @@ function compare(number) {
 }
 
 function report() {
-  return Array.from({ length: 35 }, (_, i) => compare(i));
+  const reconstructed = loadReconstruction();
+  return Array.from({ length: 35 }, (_, i) => compare(i, reconstructed));
 }
 
 if (require.main === module) {
   process.stdout.write(JSON.stringify({
+    auditReconstruction: `Reconstruction only: ${audit} with replacement solver ${replacement}`,
     historicalOriginal: 'unavailable: solver 683debb',
     frozen: '52a1db3 with e0c0e73',
     bound: 'perfect foresight lower bound in EUR (relaxed)',
@@ -232,5 +272,5 @@ if (require.main === module) {
 }
 
 module.exports = {
-  day, execute, replay, perfectBound, report,
+  day, execute, replay, perfectBound, report, loadReconstruction,
 };

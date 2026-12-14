@@ -1,7 +1,11 @@
 # Offline dispatch baseline (#21)
 
 Synthetic comparison, **not measured savings**. With the locked dependencies and
-both pinned submodules present (Node 26.14.0 here), run from the project root:
+both pinned submodules present (Node 26.14.0 here), run from the project root.
+The replay and its Jest tests require Git, the local audit commit and its
+four source blobs (a shallow checkout may lack them), plus a clean solver
+src directory at e0c0e73. Missing inputs fail the run, not a silent fallback.
+Git transports are disabled for the loader.
 
 ```sh
 npm ci --offline --ignore-scripts --no-audit --no-fund  # requires a populated npm cache
@@ -31,12 +35,16 @@ explicitly, not the frozen reference.
   pre-battery net load as grid telemetry. No service timers or device model.
 - **Historical original unavailable**: d983a7f6f6ee222b4e9da9ace3a2ac877961bbf8
   pins unavailable 683debb3234fec8091e94ad871a5e8a2c567f459 (see PR #27).
-  The original audit comparison remains open.
-- **Separate common-solver sensitivity only**: the following check produces
-  no diff. Thus for these pure modules only, evaluating both sources with
-  e0c0e73 and the same harness is the same computation as the frozen run
-  (zero delta by source identity, not a second historical measurement).
-  Neither solver equivalence nor equivalence of services or hardware follows.
+- **Audit reconstruction, not historical identity**: run the four pure
+  modules from d983a7f with replacement solver e0c0e73 instead of 683debb.
+  loadReconstruction reads pinned Git blobs with git cat-file, compiles
+  separate module instances and resolves only those local dependencies.
+  The shared harness calls the reconstructed planner and mode decision for
+  each day, independently of the frozen traces and current candidate.
+  The CLI reports auditReconstruction and vsAuditReconstruction (candidate
+  minus reconstructed bill). The following source check produces no diff
+  at capture; matching results with this common solver do not establish
+  equivalence of historical solvers, services or hardware.
 
 ```sh
 git diff --exit-code d983a7f 52a1db3 -- drivers/energy-optimizer/optimizer-core.js drivers/energy-optimizer/strategy-execution-core.js drivers/energy-optimizer/constants.js drivers/energy-optimizer/sunrise-core.js
@@ -80,18 +88,20 @@ Tests allow €0.000001 numerical tolerance.
 EUR except Dev (kWh): sum of absolute planned vs executed differences
 separately for grid charge, PV charge and discharge over the controlled
 hours. This includes forecast errors and is not solely controller error.
-Changed modes and bill delta vs frozen are zero every day.
+Changed modes and bill delta vs frozen are zero every day. The separately
+executed audit reconstruction also matches the frozen actions and candidate
+bill on all 35 days (each vsAuditReconstruction = €0; final SoC 20%).
 
-| Profile | Normal | Frozen = candidate | Bound | Δ vs normal | Gap to bound | Dev |
-|---|---:|---:|---:|---:|---:|---:|
-| flat |39.0000|39.0000|39.0000|0|0|0|
-| peak |45.8400|32.8489|32.8489|-12.9911|0|6|
-| sunny |23.1911|18.5852|18.2741|-4.6059|0.3111|100.5778|
-| cloud |43.4400|38.7104|30.4489|-4.7296|8.2615|106.3422|
-| unexpectedPV |21.4411|20.6989|16.5241|-0.7422|4.1748|6|
-| partial |45.8400|32.9489|32.8489|-12.8911|0.1000|16|
-| costlyNight |23.0411|26.7433|21.0331|+3.7022|5.7102|6|
-| Total |241.7933|209.5356|190.9779|-32.2577|18.5577|240.9200|
+| Profile | Normal | Frozen | Audit reconstruction | Candidate | Bound | Δ vs normal | Gap to bound | Dev |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| flat |39.0000|39.0000|39.0000|39.0000|39.0000|0|0|0|
+| peak |45.8400|32.8489|32.8489|32.8489|32.8489|-12.9911|0|6|
+| sunny |23.1911|18.5852|18.5852|18.5852|18.2741|-4.6059|0.3111|100.5778|
+| cloud |43.4400|38.7104|38.7104|38.7104|30.4489|-4.7296|8.2615|106.3422|
+| unexpectedPV |21.4411|20.6989|20.6989|20.6989|16.5241|-0.7422|4.1748|6|
+| partial |45.8400|32.9489|32.9489|32.9489|32.8489|-12.8911|0.1000|16|
+| costlyNight |23.0411|26.7433|26.7433|26.7433|21.0331|+3.7022|5.7102|6|
+| Total |241.7933|209.5356|209.5356|209.5356|190.9779|-32.2577|18.5577|240.9200|
 
 All five costlyNight days regress vs normal: early charging occupies space
 before unexpected PV. No tuning or fixes here. Deferred: interval budgets,

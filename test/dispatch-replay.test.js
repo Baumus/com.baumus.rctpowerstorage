@@ -2,8 +2,10 @@
 
 'use strict';
 
+const optimizer = require('../drivers/energy-optimizer/optimizer-core');
+const execution = require('../drivers/energy-optimizer/strategy-execution-core');
 const {
-  day, execute, replay, perfectBound, report,
+  day, execute, replay, perfectBound, report, loadReconstruction,
 } = require('./dispatch-replay');
 
 test('partial charge, reserve, losses and net export are metered on the AC side', function() {
@@ -39,18 +41,30 @@ test('clairvoyant relaxation buys one kWh to cover 0.81 kWh and prices PV opport
   expect(perfectBound([peak, cheap])).toBeCloseTo(0.405, 6);
 });
 
+test('audit reconstruction uses distinct d983a7f functions with replacement solver e0c0e73', function() {
+  const reconstructed = loadReconstruction();
+  expect(reconstructed.optimizeStrategyWithLp).not.toBe(optimizer.optimizeStrategyWithLp);
+  expect(reconstructed.decideBatteryMode).not.toBe(execution.decideBatteryMode);
+  const run = replay(day(1), null, reconstructed);
+  expect(run.actions).toBe('CCCHHHHHHHHHHHHHHNNNNH');
+  expect(run.bill).toBeCloseTo(5.42977778, 6);
+  expect(run.deviation).not.toBeNull();
+});
+
 test('35 reproducible days: fixed reference, balanced terminal storage and lower bound', function() {
   const rows = report();
   expect(rows).toHaveLength(35);
   expect(report()).toEqual(rows);
   rows.forEach(({
-    normal, frozen, candidate, bound, changedModes, vsFrozen,
+    normal, frozen, auditReconstruction, candidate, bound, changedModes, vsFrozen, vsAuditReconstruction,
   }) => {
-    [normal, frozen, candidate].forEach((run) => {
+    [normal, frozen, auditReconstruction, candidate].forEach((run) => {
       expect(run.soc).toBeCloseTo(0.2, 8);
       expect(run.bill).toBeCloseTo(run.cost - run.revenue, 8);
       expect(run.bill).toBeGreaterThanOrEqual(bound - 1e-6);
     });
+    expect(auditReconstruction.actions).toBe(frozen.actions);
+    expect(vsAuditReconstruction).toBeCloseTo(0, 8);
     expect(changedModes).toBe(0);
     expect(vsFrozen).toBeCloseTo(0, 8);
   });
