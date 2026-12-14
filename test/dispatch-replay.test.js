@@ -1,0 +1,63 @@
+/* eslint-env jest */
+
+'use strict';
+
+const {
+  day, execute, replay, perfectBound, report,
+} = require('./dispatch-replay');
+
+test('partial charge, reserve, losses and net export are metered on the AC side', function() {
+  const slot = { load: 1, pv: 0, total: 0.3 };
+  const buy = execute(slot, 2, 'CHARGE', 0.25);
+  expect(buy.imported).toBeCloseTo(1.25);
+  expect(buy.cost).toBeCloseTo(0.375);
+  expect(buy.next).toBeCloseTo(2.9);
+  const use = execute(slot, buy.next, 'NORMAL', 1);
+  expect(use.discharge).toBeCloseTo(0.81);
+  expect(use.next).toBeCloseTo(2);
+  expect(use.loss + buy.loss).toBeCloseTo(0.19);
+  expect(execute(slot, 5, 'CONSTANT', 1).imported).toBe(1);
+  const sell = execute({ ...slot, pv: 6 }, 10, 'NORMAL', 0.5);
+  expect(sell.exported).toBeCloseTo(2.5);
+  expect(sell.revenue).toBeCloseTo(0.175);
+});
+
+test('missing tariffs invalidate comparison instead of providing free energy', function() {
+  [undefined, null, NaN].forEach((total) => {
+    const slots = day(0);
+    slots[23].total = total;
+    expect(() => replay(slots)).toThrow('Missing price');
+    expect(() => perfectBound(slots)).toThrow('Missing price');
+  });
+});
+
+test('clairvoyant relaxation buys one kWh to cover 0.81 kWh and prices PV opportunity cost', function() {
+  const peak = { load: 0.81, pv: 0, total: 0.5 };
+  const cheap = { load: 0, pv: 0, total: 0.1 };
+  expect(perfectBound([cheap, peak])).toBeCloseTo(0.1, 6);
+  expect(perfectBound([{ ...cheap, pv: 2 }, peak])).toBeCloseTo(-0.07, 6);
+  expect(perfectBound([peak, cheap])).toBeCloseTo(0.405, 6);
+});
+
+test('35 reproducible days: fixed reference, balanced terminal storage and lower bound', function() {
+  const rows = report();
+  expect(rows).toHaveLength(35);
+  expect(report()).toEqual(rows);
+  rows.forEach(({
+    normal, frozen, candidate, bound, changedModes, vsFrozen,
+  }) => {
+    [normal, frozen, candidate].forEach((run) => {
+      expect(run.soc).toBeCloseTo(0.2, 8);
+      expect(run.bill).toBeCloseTo(run.cost - run.revenue, 8);
+      expect(run.bill).toBeGreaterThanOrEqual(bound - 1e-6);
+    });
+    expect(changedModes).toBe(0);
+    expect(vsFrozen).toBeCloseTo(0, 8);
+  });
+  expect(rows[1].candidate.bill).toBeCloseTo(5.42977778, 6);
+  expect(rows[5].candidate.bill - rows[1].candidate.bill).toBeCloseTo(0.02, 6);
+  expect(rows[4].vsNormal).toBeLessThan(0);
+  expect(rows[6].vsNormal).toBeGreaterThan(0);
+  expect(rows[1].vsNormal).toBeLessThan(0);
+  expect(rows[3].candidate.deviation).toBeGreaterThan(0);
+});
