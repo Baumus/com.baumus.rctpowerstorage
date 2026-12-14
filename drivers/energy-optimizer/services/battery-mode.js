@@ -6,7 +6,7 @@ const { BATTERY_MODE } = require('../strategy-execution-core');
  * Apply the decided battery mode to the battery device.
  * Host-based service module: operates on the EnergyOptimizerDevice instance.
  */
-async function applyBatteryMode(host, batteryDevice, decision) {
+async function applyBatteryMode(host, batteryDevice, decision, control) {
   const { mode, intervalIndex, reason } = decision;
   const lastMode = host.lastBatteryMode;
   const priceInfo = intervalIndex >= 0 && host.priceCache[intervalIndex]
@@ -19,7 +19,7 @@ async function applyBatteryMode(host, batteryDevice, decision) {
       host.log(`   → ${reason}`);
 
       if (typeof batteryDevice.enableGridCharging === 'function') {
-        await batteryDevice.enableGridCharging();
+        if (!await batteryDevice.enableGridCharging(control)) return false;
         host.log('   ✓ enableGridCharging() completed successfully');
         await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__('status.grid_charging'));
 
@@ -36,7 +36,7 @@ async function applyBatteryMode(host, batteryDevice, decision) {
       host.log(`   → ${reason}`);
 
       if (typeof batteryDevice.enableDefaultOperatingMode === 'function') {
-        await batteryDevice.enableDefaultOperatingMode();
+        if (!await batteryDevice.enableDefaultOperatingMode(control)) return false;
         host.log('   ✓ enableDefaultOperatingMode() completed successfully');
         await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__('status.battery_use_enabled'));
 
@@ -53,7 +53,7 @@ async function applyBatteryMode(host, batteryDevice, decision) {
       host.log(`   → ${reason}`);
 
       if (typeof batteryDevice.disableBatteryDischarge === 'function') {
-        await batteryDevice.disableBatteryDischarge();
+        if (!await batteryDevice.disableBatteryDischarge(control)) return false;
         host.log('   ✓ disableBatteryDischarge() completed successfully');
         await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__('status.solar_charging'));
 
@@ -66,8 +66,9 @@ async function applyBatteryMode(host, batteryDevice, decision) {
       break;
 
     default:
-      host.log(`⚠️ Unknown mode: ${mode}`);
+      throw new Error(`Unknown mode: ${mode}`);
   }
+  return true;
 }
 
 module.exports = {

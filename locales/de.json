@@ -10,6 +10,7 @@
     "initializing": "Initialisiere...",
     "starting": "Starte...",
     "active": "Aktiv",
+    "release_pending": "Rückgabe nicht bestätigt. Wechselrichter manuell prüfen.",
     "stopped": "Gestoppt",
     "error_config": "Konfigurationsfehler",
     "error": "Fehler",

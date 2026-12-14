@@ -231,6 +231,7 @@ async function calculateOptimalStrategy(host, { force = false } = {}) {
   host.log('\n🔄 Recalculating optimization strategy with current battery status...');
 
   if (!host.priceCache.length) {
+    host.currentStrategy = null;
     host.log('⚠️ No price data available - cannot optimize');
     return;
   }
@@ -243,7 +244,7 @@ async function calculateOptimalStrategy(host, { force = false } = {}) {
 
   if (!availableData.length) {
     host.log('No price data available');
-    host.currentStrategy = { chargeIntervals: [] };
+    host.currentStrategy = { invalid: true, chargeIntervals: [] };
     await host.setCapabilityValueIfChanged('next_charge_start', host.homey.__('status.no_data'));
     return;
   }
@@ -253,6 +254,7 @@ async function calculateOptimalStrategy(host, { force = false } = {}) {
   const batteryDevice = host.getDeviceById('rct-power-storage-dc', batteryDeviceId);
 
   if (!batteryDevice) {
+    host.currentStrategy = null;
     host.error(`Battery device not found with ID: ${batteryDeviceId}`);
     await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__('error.battery_not_found'));
     return;
@@ -438,6 +440,7 @@ async function calculateOptimalStrategy(host, { force = false } = {}) {
   host.log('LP optimization unavailable/failed; using no-op strategy.');
 
   host.currentStrategy = {
+    invalid: true,
     chargeIntervals: [],
     chargeDisplayEntries: [],
     dischargeIntervals: [],

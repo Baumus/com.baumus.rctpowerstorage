@@ -1,0 +1,398 @@
+/* eslint-env jest */
+
+'use strict';
+
+jest.mock('homey', () => ({ Device: class {} }), { virtual: true });
+jest.mock('../drivers/energy-optimizer/optimizer-core', () => ({
+  ...jest.requireActual('../drivers/energy-optimizer/optimizer-core'),
+  optimizeStrategyWithLp: jest.fn(),
+}));
+
+const { optimizeStrategyWithLp } = require('../drivers/energy-optimizer/optimizer-core');
+const Optimizer = require('../drivers/energy-optimizer/device');
+const Battery = require('../drivers/rct-power-storage-dc/device');
+const { Identifier, SOCStrategy } = require('../lib/rctjavalib/datagram');
+
+const strategy = Identifier.POWER_MNG_SOC_STRATEGY;
+const power = Identifier.POWER_MNG_BATTERY_POWER_EXTERN_W;
+const grid = Identifier.POWER_MNG_USE_GRID_POWER_ENABLE;
+const normal = [[strategy, SOCStrategy.SCHEDULE], [power, 120], [grid, false]];
+const charge = [[strategy, SOCStrategy.EXTERNAL], [power, -500], [grid, true]];
+const hold = [[strategy, SOCStrategy.EXTERNAL], [power, 0], [grid, true]];
+
+function sdk(id, store) {
+  return {
+    log: jest.fn(),
+    error: jest.fn(),
+    homey: { __: (key) => key, i18n: { getLanguage: () => 'en' } },
+    getData: () => ({ id }),
+    getStoreValue: (key) => store.get(key),
+    setStoreValue: jest.fn(async (key, value) => store.set(key, value)),
+    unsetStoreValue: jest.fn(async (key) => store.delete(key)),
+    setWarning: jest.fn(),
+    unsetWarning: jest.fn(),
+    setAvailable: jest.fn(),
+    setUnavailable: jest.fn(),
+  };
+}
+
+function fixture() {
+  const values = new Map(normal);
+  const store = new Map([['optimizer_enabled', false]]);
+  const journal = new Map();
+  const settings = {
+    default_soc_strategy: 'Schedule',
+    default_max_grid_charge_power: 120,
+    default_use_grid_power_enabled: false,
+    max_grid_charge_power: 500,
+    enable_inverter_management: true,
+    battery_device_id: 'battery',
+    battery_capacity: 10,
+  };
+  const conn = {
+    cache: { entries: new Map() },
+    close: jest.fn(),
+    query: jest.fn(async (reg) => (reg === strategy ? SOCStrategy.toString(values.get(reg)) : Number(values.get(reg)))),
+    write: jest.fn(async (reg, value) => values.set(reg, value)),
+  };
+  const battery = Object.assign(new Battery(), sdk('battery', journal), {
+    conn,
+    getSetting: (key) => settings[key],
+    getCapabilityValue: () => 50,
+    setCapSOCStrategy: jest.fn(),
+  });
+
+  async function boot() {
+    const caps = {};
+    const listeners = {};
+    const host = Object.assign(new Optimizer(), sdk('optimizer', store), {
+      getDeviceById: () => battery,
+      getSetting: (key) => settings[key],
+      getSettings: () => settings,
+      getCapabilitySafe: () => 50,
+      hasCapability: () => true,
+      getCapabilityValue: (key) => caps[key],
+      setCapabilityValue: async (key, value) => {
+        caps[key] = value;
+      },
+      registerCapabilityListener: (key, fn) => {
+        listeners[key] = fn;
+      },
+      startPolling: jest.fn(),
+      validateConfiguration: () => ({ valid: true }),
+      collectGridPower: () => 0,
+      collectCurrentData: jest.fn(),
+      saveHistoricalData: jest.fn(),
+      logBatteryModeChange: jest.fn(),
+      updateBatteryStatus: jest.fn(),
+      fetchPricesFromTibber: jest.fn(async () => {
+        host.priceCache = [{ startsAt: new Date().toISOString(), total: 0.1 }];
+        return true;
+      }),
+    });
+    await host.onInit();
+    const toggle = async (value) => {
+      await listeners.onoff(value);
+      caps.onoff = value;
+    };
+    return { host, toggle, caps };
+  }
+  return {
+    boot, battery, conn, values, store, settings,
+  };
+}
+
+function plan() {
+  return {
+    chargeIntervals: [{ startsAt: new Date().toISOString() }],
+    dischargeIntervals: [],
+    totalChargeKWh: 1,
+    totalDischargeKWh: 0,
+    savings: 0,
+  };
+}
+
+describe('Energy Optimizer tile', function() {
+  beforeEach(function() {
+    jest.useFakeTimers();
+    jest.setSystemTime(new Date('2025-01-15T17:00:00Z'));
+    optimizeStrategyWithLp.mockReset().mockImplementation(plan);
+  });
+
+  afterEach(function() {
+    return jest.useRealTimers();
+  });
+
+  test('tile ON reasserts unchanged target after Flow and external changes, OFF releases once', async function() {
+    const {
+      boot, battery, conn, store, values,
+    } = fixture();
+    const { toggle, host, caps } = await boot();
+    await toggle(true);
+    expect(conn.write.mock.calls).toEqual(charge);
+    expect(store.get('optimizer_enabled')).toBe(true);
+    await battery.disableBatteryDischarge();
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual([...charge, ...hold, ...charge]);
+    values.set(power, -222);
+    await host.executeOptimizationStrategy();
+    expect(values.get(power)).toBe(-500);
+    expect(caps.onoff).toBe(true);
+    conn.write.mockClear();
+    await toggle(false);
+    await host.stopOptimizer();
+    await toggle(false);
+    expect(conn.write.mock.calls).toEqual(normal);
+    expect(store.get('optimizer_enabled')).toBe(false);
+    await battery.disableBatteryDischarge();
+    conn.write.mockClear();
+    await host.updateDeviceData();
+    await host.onDeleted();
+    const restarted = await boot();
+    expect(restarted.caps.onoff).toBe(false);
+    await restarted.host.updateDeviceData();
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(values.get(power)).toBe(0);
+  });
+
+  test('manual identical Flow revokes ownership; no override means no reset', async function() {
+    const { boot, conn, battery } = fixture();
+    const { toggle } = await boot();
+    await toggle(true);
+    await battery.enableGridCharging();
+    await toggle(false);
+    expect(conn.write.mock.calls).toEqual([...charge, ...charge]);
+  });
+
+  test('deletion releases CONSTANT once; persisted ON recovers with missing plan', async function() {
+    const { boot, conn } = fixture();
+    const { toggle } = await boot();
+    await toggle(true);
+    optimizeStrategyWithLp.mockReturnValue(null);
+    const restarted = await boot();
+    expect(restarted.caps.onoff).toBe(true);
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
+    conn.write.mockClear();
+    optimizeStrategyWithLp.mockReturnValueOnce({ ...plan(), chargeIntervals: [] });
+    await restarted.host.calculateOptimalStrategy({ force: true });
+    await restarted.host.executeOptimizationStrategy();
+    await restarted.host.onDeleted();
+    await restarted.host.onDeleted();
+    expect(conn.write.mock.calls).toEqual([...hold, ...normal]);
+  });
+
+  test('expired prices, solver null and exception release while ON, valid plan resumes', async function() {
+    const { boot, conn } = fixture();
+    const { host, toggle, caps } = await boot();
+    await toggle(true);
+    jest.advanceTimersByTime(900000);
+    await host.executeOptimizationStrategy();
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
+    await host.fetchPricesFromTibber();
+    await host.calculateOptimalStrategy({ force: true });
+    await host.executeOptimizationStrategy();
+    optimizeStrategyWithLp.mockReturnValueOnce(null);
+    await host.calculateOptimalStrategy({ force: true });
+    await host.executeOptimizationStrategy();
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal, ...charge, ...normal]);
+    await host.calculateOptimalStrategy({ force: true });
+    await host.executeOptimizationStrategy();
+    optimizeStrategyWithLp.mockImplementationOnce(() => {
+      throw new Error('solver');
+    });
+    await expect(host.calculateOptimalStrategy({ force: true })).rejects.toThrow('solver');
+    expect(conn.write.mock.calls.slice(-6)).toEqual([...charge, ...normal]);
+    expect(caps.onoff).toBe(true);
+  });
+
+  test('OFF drains verified prefix, cancels remaining and queued writes, ON requires fresh plan', async function() {
+    const { boot, conn, values } = fixture();
+    const { host, toggle } = await boot();
+    await toggle(true);
+    conn.write.mockClear();
+    let resume;
+    let entered;
+    const pending = new Promise((resolve) => {
+      entered = resolve;
+    });
+    conn.write.mockImplementationOnce((reg, value) => new Promise((resolve) => {
+      resume = () => resolve(values.set(reg, value));
+      entered();
+    }));
+    const first = host.executeOptimizationStrategy();
+    await pending;
+    const queued = host.executeOptimizationStrategy();
+    const stop = toggle(false);
+    const duplicate = toggle(false);
+    resume();
+    await Promise.all([first, queued, stop, duplicate]);
+    expect(conn.write.mock.calls).toEqual([charge[0], ...normal]);
+    optimizeStrategyWithLp.mockReturnValueOnce(null);
+    await toggle(true);
+    expect(conn.write).toHaveBeenCalledTimes(4);
+    expect(host.fetchPricesFromTibber).toHaveBeenCalledTimes(2);
+  });
+
+  async function checkRapidToggle(blocked) {
+    const {
+      boot, conn, values, store,
+    } = fixture();
+    const { host, toggle, caps } = await boot();
+    await toggle(true);
+    conn.write.mockClear();
+    const releasing = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    conn.write.mockImplementationOnce(async (reg, value) => {
+      releasing.resolve();
+      await resume.promise;
+      values.set(reg, value);
+    });
+    const first = toggle(false);
+    await releasing.promise;
+    const storing = Promise.withResolvers();
+    const persist = Promise.withResolvers();
+    host.setStoreValue.mockImplementationOnce(async (key, value) => {
+      storing.resolve();
+      if (blocked) await persist.promise;
+      store.set(key, value);
+    });
+    const middle = toggle(true);
+    await storing.promise;
+    if (!blocked) {
+      await host.switchWrite;
+      expect(store.get('optimizer_enabled')).toBe(true);
+      expect(host.controlStopped).toBe(false);
+    }
+    const last = toggle(false);
+    persist.resolve();
+    await host.switchWrite;
+    const persistedBeforeRelease = store.get('optimizer_enabled');
+    resume.resolve();
+    await Promise.all([first, middle, last]);
+    expect(persistedBeforeRelease).toBe(false);
+    expect(host.controlStopped).toBe(true);
+    expect(caps.onoff).toBe(false);
+    expect(store.get('optimizer_enabled')).toBe(false);
+    expect(host.setStoreValue.mock.calls.filter(([key]) => key === 'optimizer_enabled')
+      .map(([, value]) => value)).toEqual([true, false, true, false]);
+    await host.updateDeviceData();
+    const restarted = await boot();
+    expect(restarted.caps.onoff).toBe(false);
+    expect(conn.write.mock.calls).toEqual(normal);
+  }
+
+  test('OFF → ON → OFF during release after ON persisted', function() {
+    return checkRapidToggle(false);
+  });
+  test('OFF → ON → OFF during release while ON persistence blocked', function() {
+    return checkRapidToggle(true);
+  });
+
+  test('disconnect on OFF stays visible; reconnect, repeat and restart cannot overwrite manual control', async function() {
+    const {
+      boot, conn, values, battery,
+    } = fixture();
+    const { host, toggle, caps } = await boot();
+    await toggle(true);
+    conn.query.mockRejectedValueOnce(new Error('offline'));
+    await toggle(false);
+    expect(caps.optimizer_status).toBe('status.release_pending');
+    expect(battery.setWarning).toHaveBeenCalled();
+    expect(host.setWarning).toHaveBeenCalled();
+    await toggle(false);
+    values.set(power, -333);
+    const restarted = await boot();
+    await restarted.host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual(charge);
+    expect(values.get(power)).toBe(-333);
+    await battery.enableDefaultOperatingMode();
+    await restarted.host.updateDeviceData();
+    expect(restarted.caps.optimizer_status).toBe('status.stopped');
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
+  });
+
+  test('external mismatch or partial handover never authorizes a blind retry', async function() {
+    const {
+      boot, conn, values, battery,
+    } = fixture();
+    const { toggle, host } = await boot();
+    await toggle(true);
+    values.set(grid, false);
+    await toggle(false);
+    expect(conn.write.mock.calls).toEqual(charge);
+    await toggle(true);
+    conn.write.mockRejectedValueOnce(new Error('timeout'));
+    await toggle(false);
+    battery.conn = conn;
+    await host.updateDeviceData();
+    await host.stopOptimizer();
+    expect(conn.write.mock.calls).toEqual([...charge, ...charge, normal[0]]);
+    expect(host.releasePending).toBe(true);
+  });
+
+  test('OFF to ON does not reuse cached prices when the refresh fails', async function() {
+    const { boot, conn } = fixture();
+    const { toggle, host } = await boot();
+    await toggle(true);
+    await toggle(false);
+    host.fetchPricesFromTibber.mockResolvedValueOnce(false);
+    await toggle(true);
+    await host.updateDeviceData();
+    expect(host.currentStrategy).toBeNull();
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
+  });
+
+  test('queued decision cannot cross a full OFF to ON cycle', async function() {
+    const { boot, conn } = fixture();
+    const { toggle, host } = await boot();
+    await toggle(true);
+    let resume;
+    host.collectGridPower = jest.fn().mockImplementationOnce(() => new Promise((resolve) => {
+      resume = resolve;
+    }));
+    const old = host.executeOptimizationStrategy();
+    await Promise.resolve();
+    await toggle(false);
+    await toggle(true);
+    resume(0);
+    await old;
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal, ...charge]);
+  });
+
+  test('management disabled prevents release; later enabling while OFF does not retry', async function() {
+    const { boot, conn, settings } = fixture();
+    const { toggle, host } = await boot();
+    await toggle(true);
+    settings.enable_inverter_management = false;
+    await toggle(false);
+    settings.enable_inverter_management = true;
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual(charge);
+    expect(host.releasePending).toBe(true);
+  });
+
+  test('fresh read of configured defaults avoids redundant release', async function() {
+    const { boot, conn, values } = fixture();
+    const { toggle } = await boot();
+    await toggle(true);
+    normal.forEach(([reg, value]) => {
+      values.set(reg, value);
+      conn.cache.entries.set(reg.id, 'stale');
+    });
+    await toggle(false);
+    expect(conn.cache.entries.size).toBe(0);
+    expect(conn.write.mock.calls).toEqual(charge);
+  });
+
+  test('NORMAL alone never causes a reset on stop', async function() {
+    const { boot, conn } = fixture();
+    optimizeStrategyWithLp.mockImplementationOnce(() => ({
+      ...plan(), chargeIntervals: [], dischargeIntervals: plan().chargeIntervals,
+    }));
+    const { toggle } = await boot();
+    await toggle(true);
+    expect(conn.write.mock.calls).toEqual(normal);
+    await toggle(false);
+    expect(conn.write.mock.calls).toEqual(normal);
+  });
+});

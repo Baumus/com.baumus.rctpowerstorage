@@ -162,19 +162,18 @@ function getSunrisePriorityContext(host, now) {
  * Execute the current optimization strategy.
  * Host-based service module: operates on the EnergyOptimizerDevice instance.
  */
-async function executeOptimizationStrategy(host) {
+async function executeOptimizationStrategy(host, epoch) {
   host.log('\n🔄 === EXECUTING OPTIMIZATION STRATEGY ===');
   const now = new Date();
   host.log(`Timestamp: ${now.toLocaleString('de-DE', { timeZone: 'Europe/Berlin' })}`);
 
-  if (!host.getCapabilityValue || !host.getCapabilityValue('onoff')) {
+  if (host.controlStopped || (host.controlStopped == null && !host.getCapabilityValue('onoff'))) {
     host.log('⚠️ Optimizer is disabled, skipping execution');
-    return;
+    return false;
   }
 
-  if (!host.currentStrategy) {
-    host.log('⚠️ No strategy available, skipping execution');
-    return;
+  if (!host.currentStrategy || host.currentStrategy.invalid) {
+    return host.invalidPlan(epoch);
   }
 
   host.log(`Strategy info: ${host.currentStrategy.chargeIntervals?.length || 0} charge intervals, ${host.currentStrategy.dischargeIntervals?.length || 0} discharge intervals`);
@@ -205,6 +204,7 @@ async function executeOptimizationStrategy(host) {
 
   // Get grid power for decision making
   const gridPower = await host.collectGridPower();
+  if (host.controlEpoch !== epoch || host.controlStopped) return false;
 
   // Get solar production power (used to prevent PV start issues in CONSTANT)
   let solarProductionW = null;
@@ -301,14 +301,15 @@ async function executeOptimizationStrategy(host) {
     });
   }
 
-  if (decision.mode === BATTERY_MODE.IDLE) {
-    host.log('⚠️ No action to take');
-    return;
+  if (decision.mode === BATTERY_MODE.IDLE
+    || (decision.intervalIndex >= 0 && !Number.isFinite(host.priceCache[decision.intervalIndex]?.total))) {
+    return host.invalidPlan(epoch);
   }
 
   // Execute the decided mode
   try {
-    await host.applyBatteryMode(batteryDevice, decision);
+    const applied = await host.applyBatteryMode(batteryDevice, decision, epoch);
+    if (applied === false || host.controlEpoch !== epoch) return false;
 
     // Store current mode for next comparison
     host.lastBatteryMode = decision.mode;
@@ -318,6 +319,7 @@ async function executeOptimizationStrategy(host) {
 
     // Update battery status in current strategy (energy cost may have changed)
     await host.updateBatteryStatus(batteryDevice);
+    return true;
   } catch (error) {
     host.error('Error executing optimization strategy:', error);
     try {
