@@ -281,8 +281,12 @@ describe('Energy Optimizer tile', function() {
     expect(conn.write.mock.calls).toEqual(normal);
   }
 
-  test('OFF → ON → OFF during release after ON persisted', () => checkRapidToggle(false));
-  test('OFF → ON → OFF during release while ON persistence blocked', () => checkRapidToggle(true));
+  test('OFF → ON → OFF during release after ON persisted', function() {
+    return checkRapidToggle(false);
+  });
+  test('OFF → ON → OFF during release while ON persistence blocked', function() {
+    return checkRapidToggle(true);
+  });
 
   test('disconnect on OFF stays visible; reconnect, repeat and restart cannot overwrite manual control', async function() {
     const {
