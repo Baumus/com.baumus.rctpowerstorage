@@ -280,27 +280,29 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.log('Optimizer toggled:', value);
 
     const wasRunning = !this.controlStopped;
-    // A duplicate OFF must join the original handover, not invalidate it.
-    if (!value && this.handover && !this.enabling) {
-      await this.handover;
+    // Only consecutive OFF requests share a handover. An intervening ON
+    // starts a new epoch even if its store write is still queued.
+    if (!value && this.handover && this.handover.epoch === this.controlEpoch) {
+      await this.handover.done;
       return true;
     }
     const epoch = this.cancelControl();
-    this.enabling = value;
     const persist = () => this.setStoreValue('optimizer_enabled', value);
     this.switchWrite = (this.switchWrite || Promise.resolve()).then(persist, persist);
     if (!value) {
-      const handover = Promise.all([this.switchWrite, this.stopOptimizer(wasRunning)]);
+      const handover = {
+        epoch,
+        done: Promise.all([this.switchWrite, this.stopOptimizer(wasRunning)]),
+      };
       this.handover = handover;
       try {
-        await handover;
+        await handover.done;
       } finally {
         if (this.handover === handover) this.handover = null;
       }
     } else {
       await this.switchWrite;
       if (epoch === this.controlEpoch && !this.deleted) {
-        this.enabling = false;
         await this.startOptimizer();
       }
     }
@@ -441,7 +443,7 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.deleted = true;
 
     try {
-      await (this.handover || this.stopOptimizer());
+      await (this.handover && this.handover.epoch === this.controlEpoch ? this.handover.done : this.stopOptimizer());
     } finally {
       await super.onDeleted();
     }

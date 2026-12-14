@@ -233,6 +233,54 @@ describe('Energy Optimizer tile', function() {
     expect(host.fetchPricesFromTibber).toHaveBeenCalledTimes(2);
   });
 
+  test.each([false, true])('OFF → ON → OFF during release (ON persistence blocked: %s)', async (blocked) => {
+    const {
+      boot, conn, values, store,
+    } = fixture();
+    const { host, toggle, caps } = await boot();
+    await toggle(true);
+    conn.write.mockClear();
+    const releasing = Promise.withResolvers();
+    const resume = Promise.withResolvers();
+    conn.write.mockImplementationOnce(async (reg, value) => {
+      releasing.resolve();
+      await resume.promise;
+      values.set(reg, value);
+    });
+    const first = toggle(false);
+    await releasing.promise;
+    const storing = Promise.withResolvers();
+    const persist = Promise.withResolvers();
+    host.setStoreValue.mockImplementationOnce(async (key, value) => {
+      storing.resolve();
+      if (blocked) await persist.promise;
+      store.set(key, value);
+    });
+    const middle = toggle(true);
+    await storing.promise;
+    if (!blocked) {
+      await host.switchWrite;
+      expect(store.get('optimizer_enabled')).toBe(true);
+      expect(host.controlStopped).toBe(false);
+    }
+    const last = toggle(false);
+    persist.resolve();
+    await host.switchWrite;
+    const persistedBeforeRelease = store.get('optimizer_enabled');
+    resume.resolve();
+    await Promise.all([first, middle, last]);
+    expect(persistedBeforeRelease).toBe(false);
+    expect(host.controlStopped).toBe(true);
+    expect(caps.onoff).toBe(false);
+    expect(store.get('optimizer_enabled')).toBe(false);
+    expect(host.setStoreValue.mock.calls.filter(([key]) => key === 'optimizer_enabled')
+      .map(([, value]) => value)).toEqual([true, false, true, false]);
+    await host.updateDeviceData();
+    const restarted = await boot();
+    expect(restarted.caps.onoff).toBe(false);
+    expect(conn.write.mock.calls).toEqual(normal);
+  });
+
   test('disconnect on OFF stays visible; reconnect, repeat and restart cannot overwrite manual control', async function() {
     const {
       boot, conn, values, battery,
