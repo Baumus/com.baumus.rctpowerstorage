@@ -1,4 +1,9 @@
+/* eslint-env jest */
+
 'use strict';
+
+jest.mock('homey', () => ({ Device: class {} }), { virtual: true });
+const Optimizer = require('../drivers/energy-optimizer/device');
 
 const { executeOptimizationStrategy } = require('../drivers/energy-optimizer/services/strategy-execution');
 const { BATTERY_MODE } = require('../drivers/energy-optimizer/strategy-execution-core');
@@ -41,9 +46,17 @@ describe('strategy-execution PV kickstart', () => {
 
     const host = {
       homey: {
+        setTimeout,
+        clearTimeout,
         i18n: { getLanguage: () => 'de' },
         __: (key) => key,
       },
+      executeOptimizationStrategy: Optimizer.prototype.executeOptimizationStrategy,
+      decisionInputs: jest.fn(async () => ({
+        battery: batteryDevice, solar: solarW, grid: 0, current: () => true,
+      })),
+      releaseOverride: jest.fn(),
+      invalidPlan: jest.fn(),
       log: jest.fn(),
       error: jest.fn(),
       logThrottled: jest.fn(),
@@ -78,6 +91,113 @@ describe('strategy-execution PV kickstart', () => {
 
     return host;
   }
+
+  function summer() {
+    const host = createHost({ berlinNowIso: '2024-06-15T08:00:00+02:00' });
+    host.priceCache.forEach((price) => {
+      price.startsAt = price.startsAt.replace('2024-01', '2024-06');
+    });
+    return host;
+  }
+
+  it('does not kickstart at 04:00 before winter sunrise', async function winter() {
+    const host = createHost({ berlinNowIso: '2024-01-15T04:00:00+01:00' });
+    await executeOptimizationStrategy(host);
+    expect(host.lastBatteryMode).toBe(BATTERY_MODE.CONSTANT);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('reassesses at 08:05 and respects the 20 minute cooldown', async function deadline() {
+    const host = summer();
+    await executeOptimizationStrategy(host);
+    expect(host.applyBatteryMode.mock.calls[0][1].reason).toContain('PV kickstart');
+    await jest.advanceTimersByTimeAsync(299999);
+    expect(host.decisionInputs).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+    expect(host.decisionInputs).toHaveBeenCalledTimes(1);
+    expect(host.lastBatteryMode).toBe(BATTERY_MODE.CONSTANT);
+    expect(jest.getTimerCount()).toBe(0);
+    await jest.advanceTimersByTimeAsync(899999);
+    await executeOptimizationStrategy(host);
+    expect(host.lastBatteryMode).toBe(BATTERY_MODE.CONSTANT);
+    await jest.advanceTimersByTimeAsync(1);
+    await executeOptimizationStrategy(host);
+    expect(host.pvKickstartAttemptsToday).toBe(2);
+  });
+
+  it('uses the changed discharge plan instead of restoring CONSTANT', async function changedPlan() {
+    const host = summer();
+    await executeOptimizationStrategy(host);
+    host.currentStrategy = { dischargeIntervals: [{ index: 24 }] };
+    await jest.advanceTimersByTimeAsync(300000);
+    expect(host.applyBatteryMode.mock.calls[1][1].reason).toContain('Planned discharge');
+    expect(host.lastBatteryMode).toBe(BATTERY_MODE.NORMAL);
+  });
+
+  async function checkCleanup(method) {
+    const host = summer();
+    await executeOptimizationStrategy(host);
+    await Optimizer.prototype[method].call(host);
+    expect(jest.getTimerCount()).toBe(0);
+    await jest.advanceTimersByTimeAsync(300000);
+    expect(host.decisionInputs).not.toHaveBeenCalled();
+  }
+
+  it('clears the deadline on stop', checkCleanup.bind(null, 'cancelControl'));
+  it('clears the deadline on destruction', checkCleanup.bind(null, 'onUninit'));
+
+  async function checkLateInputs(action) {
+    const host = summer();
+    let finish;
+    host.decisionInputs.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = resolve;
+    }));
+    await executeOptimizationStrategy(host);
+    await jest.advanceTimersByTimeAsync(300000);
+    if (action === 'stop') Optimizer.prototype.cancelControl.call(host);
+    else host.currentStrategy = { chargeIntervals: [] };
+    finish(await host.decisionInputs());
+    await jest.advanceTimersByTimeAsync(0);
+    expect(host.applyBatteryMode).toHaveBeenCalledTimes(1);
+    expect(host.pvKickstart).toBeNull();
+  }
+
+  it('discards late inputs after stop', checkLateInputs.bind(null, 'stop'));
+  it('discards late inputs after replacement', checkLateInputs.bind(null, 'replace'));
+
+  it('rejects invalid plans at expiry', async function invalid() {
+    const host = summer();
+    await executeOptimizationStrategy(host);
+    host.currentStrategy = { invalid: true };
+    await jest.advanceTimersByTimeAsync(300000);
+    expect(host.invalidPlan).toHaveBeenCalledTimes(1);
+    expect(host.applyBatteryMode).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not count missing PV as zero', async function missing() {
+    const host = summer();
+    host.getSetting.mockReturnValue('');
+    await executeOptimizationStrategy(host);
+    expect(host.pvKickstart).toBeFalsy();
+  });
+
+  it('limits attempts to four per Berlin day', async function limit() {
+    const host = summer();
+    host.pvKickstartAttemptsToday = 4;
+    host.pvKickstartAttemptDateKey = '2024-06-15';
+    await executeOptimizationStrategy(host);
+    expect(host.lastBatteryMode).toBe(BATTERY_MODE.CONSTANT);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('hands back to RCT for unknown control SoC at expiry', async function unknownSoc() {
+    const host = summer();
+    await executeOptimizationStrategy(host);
+    host.getDeviceById('rct-power-storage-dc').readControlSoc = async () => null;
+    await jest.advanceTimersByTimeAsync(300000);
+    expect(host.releaseOverride).toHaveBeenCalledWith(true);
+    expect(host.applyBatteryMode).toHaveBeenCalledTimes(1);
+  });
 
   it('forces NORMAL in the morning window when PV is still <= 50W and last mode was CONSTANT', async () => {
     // 06:30Z = 07:30 Europe/Berlin (CET) on Jan 15

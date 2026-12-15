@@ -441,6 +441,7 @@ class EnergyOptimizerDevice extends RCTDevice {
    * Stop the Energy Optimizer
    */
   cancelControl() {
+    strategyExecutionService.cancelKickstart(this);
     delivery.stop(this);
     this.controlEpoch = (this.controlEpoch || 0) + 1;
     this.configUnavailable = false;
@@ -461,6 +462,7 @@ class EnergyOptimizerDevice extends RCTDevice {
   }
 
   async releaseOverride(writable) {
+    strategyExecutionService.cancelKickstart(this);
     delivery.stop(this);
     const epoch = this.controlEpoch;
     this.lastBatteryMode = null;
@@ -534,6 +536,12 @@ class EnergyOptimizerDevice extends RCTDevice {
       await this.saveHistoricalData();
     }
     await this.flushStoreWrites();
+  }
+
+  async onUninit() {
+    this.deleted = true;
+    strategyExecutionService.cancelKickstart(this);
+    await super.onUninit?.();
   }
 
   /**
@@ -787,9 +795,9 @@ class EnergyOptimizerDevice extends RCTDevice {
   /**
    * Execute the current optimization strategy
    */
-  async executeOptimizationStrategy(slot = slotStart(Date.now()), inputs) {
+  async executeOptimizationStrategy(slot = slotStart(Date.now()), inputs, attempt) {
     if (tibberPrices.coverage(this)?.complete === false) return this.invalidPlan(this.controlEpoch);
-    return strategyExecutionService.executeOptimizationStrategy(this, this.controlEpoch, slot, inputs);
+    return strategyExecutionService.executeOptimizationStrategy(this, this.controlEpoch, slot, inputs, attempt);
   }
 
   /**
