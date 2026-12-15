@@ -32,7 +32,10 @@ describe('EnergyOptimizerDevice stability hardening', () => {
     optimizer.error = jest.fn();
 
     optimizer.fetchPricesFromTibber = jest.fn(async () => {});
-    optimizer.calculateOptimalStrategy = jest.fn(async () => {});
+    optimizer.decisionInputs = async () => ({ current: () => true, soc: 50, capacity: 10 });
+    optimizer.calculateOptimalStrategy = jest.fn(async () => {
+      optimizer.currentStrategy = {};
+    });
     optimizer.executeOptimizationStrategy = jest.fn(async () => {});
 
     optimizer.collectCurrentData = jest.fn(() => new Promise((resolve) => {

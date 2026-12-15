@@ -94,7 +94,6 @@ function coverage(host) {
   if (state.complete && run.hiddenFrom != null && state.start >= run.hiddenFrom) {
     project(host, run, state);
     run.degraded = true;
-    run.recoveredSlot = state.start;
   }
   return state;
 }

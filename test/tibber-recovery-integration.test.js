@@ -34,6 +34,7 @@ function fixture() {
     error: jest.fn(),
     debug: jest.fn(),
     collectCurrentData: jest.fn(),
+    decisionInputs: jest.fn(async () => null),
     calculateOptimalStrategy: jest.fn(),
     executeOptimizationStrategy: jest.fn(),
     releaseOverride: jest.fn(),
@@ -76,9 +77,12 @@ describe('Tibber recovery through optimizer ticks', function() {
     jest.advanceTimersByTime(60000);
     host._fetchWithRetry.mockResolvedValueOnce(response([], [tomorrow[0]]));
     await host.updateDeviceData();
-    await host.updateDeviceData();
-    expect(host.priceCache).toContainEqual(tomorrow[0]);
     expect(host.setCapabilityValueIfChanged).toHaveBeenLastCalledWith('optimizer_status', 'status.prices_ready');
+    expect(host.decisionInputs).not.toHaveBeenCalled();
+    await host.updateDeviceData();
+    expect(host.decisionInputs).toHaveBeenCalledTimes(1);
+    expect(host.setCapabilityValueIfChanged).toHaveBeenLastCalledWith('optimizer_status', 'status.no_data');
+    expect(host.priceCache).toContainEqual(tomorrow[0]);
     expect(host.calculateOptimalStrategy).not.toHaveBeenCalled();
     expect(host.executeOptimizationStrategy).not.toHaveBeenCalled();
     expect(host.setAvailable).not.toHaveBeenCalled();
@@ -210,8 +214,11 @@ describe('Tibber recovery through optimizer ticks', function() {
       return response(today);
     });
     await host.startOptimizer();
-    await host.updateDeviceData();
     expect(host.setCapabilityValueIfChanged).toHaveBeenLastCalledWith('optimizer_status', 'status.prices_ready');
+    expect(host.decisionInputs).not.toHaveBeenCalled();
+    await host.updateDeviceData();
+    expect(host.decisionInputs).toHaveBeenCalledTimes(1);
+    expect(host.setCapabilityValueIfChanged).toHaveBeenLastCalledWith('optimizer_status', 'status.no_data');
     expect(host.calculateOptimalStrategy).not.toHaveBeenCalled();
     expect(host.executeOptimizationStrategy).not.toHaveBeenCalled();
     expect(host.error).not.toHaveBeenCalled();

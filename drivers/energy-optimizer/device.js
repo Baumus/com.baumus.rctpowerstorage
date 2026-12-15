@@ -1,6 +1,7 @@
 'use strict';
 
 const { slotStart } = require('./price-recovery-core');
+const readDecisionInputs = require('./services/decision-inputs');
 const delivery = require('./services/slot-delivery');
 const modeControl = require('../rct-power-storage-dc/mode-control');
 const RCTDevice = require('../../lib/rct-device');
@@ -203,7 +204,6 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.refreshPriceSettings = false;
     this.lastOptimizationSlot = null;
     this.lastDataSlot = null;
-    this.planningSource = null;
     this.lastBatteryMode = null;
 
     // Initialize capabilities if missing
@@ -290,7 +290,7 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.log('Optimizer toggled:', value);
 
     const wasRunning = !this.controlStopped;
-    if (value && wasRunning && (this.delivery?.charge || this.startingControl
+    if (value && wasRunning && (this._updateDeviceDataRunning || this.delivery?.charge || this.startingControl
       || this.lastOptimizationSlot === slotStart(Date.now()))) return true;
     // Only consecutive OFF requests share a handover. An intervening ON
     // starts a new epoch even if its store write is still queued.
@@ -328,7 +328,6 @@ class EnergyOptimizerDevice extends RCTDevice {
     const slot = slotStart(Date.now());
     if (this.deleted || this.startingControl || this.lastOptimizationSlot === slot) return;
     this.startingControl = true;
-    this.lastOptimizationSlot = slot;
     this.controlStopped = false;
     const epoch = this.controlEpoch;
     this.log('Starting Energy Optimizer...');
@@ -362,7 +361,6 @@ class EnergyOptimizerDevice extends RCTDevice {
       if (epoch !== this.controlEpoch) return;
       const prices = tibberPrices.coverage(this);
       if (prices?.complete && prices.start !== slot) {
-        this.priceSession.recoveredSlot = prices.start;
         await this.invalidPlan(epoch);
         if (epoch === this.controlEpoch && !this.releasePending) {
           await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.prices_ready'));
@@ -376,16 +374,8 @@ class EnergyOptimizerDevice extends RCTDevice {
         return;
       }
       if (slotStart(Date.now()) !== slot) return;
-      await this.calculateOptimalStrategy({ force: true });
-      if (epoch !== this.controlEpoch || slotStart(Date.now()) !== slot) return;
-      this.lastDataSlot = slot;
-      await this.collectCurrentData();
-
-      // Execute the strategy immediately to set correct battery mode
-      if (epoch !== this.controlEpoch || slotStart(Date.now()) !== slot) return;
-      const applied = await this.executeOptimizationStrategy(slot);
-      if (epoch !== this.controlEpoch || slotStart(Date.now()) !== slot || applied === false) return;
-      this.rememberPlanningSource();
+      const applied = await this.decideSlot(epoch, slot, true);
+      if (epoch !== this.controlEpoch || slotStart(Date.now()) !== slot || !applied) return;
       await this.setAvailable();
       if (epoch !== this.controlEpoch || slotStart(Date.now()) !== slot) return;
       this.configUnavailable = false;
@@ -404,30 +394,46 @@ class EnergyOptimizerDevice extends RCTDevice {
     }
   }
 
-  rememberPlanningSource() {
-    const battery = this.controlledBattery;
-    const connection = battery?.conn;
-    this.planningSource = { battery, connection, socket: connection?.conn };
+  async decisionInputs() {
+    if (!tibberPrices.coverage(this)?.complete || this.priceSession.degraded) return null;
+    return readDecisionInputs(this);
   }
 
-  async replanMissedSlot(epoch, slot) {
-    // Socket identity can disprove continuity, not prove uninterrupted RCT
-    // service. Refresh the forecast only; never authorize a late write.
-    const source = this.planningSource;
-    if (!source?.socket || this.delivery?.charge || this.releasePending) return;
-    const { battery, connection, socket } = source;
-    const current = () => this.controlEpoch === epoch && !this.controlStopped && !this.deleted
-      && slotStart(Date.now()) === slot && this.planningSource === source
-      && this.controlledBattery === battery && battery.getAvailable() && !battery.deleted
-      && battery.conn === connection && connection.conn === socket && !socket.destroyed
-      && tibberPrices.coverage(this)?.complete && !this.priceSession.degraded;
-    if (!current()) return;
-    const { value, expires } = await strategyExecutionService.sampleSoc(this, battery);
-    if (!current() || value === null || Date.now() >= expires) return;
-    await this.calculateOptimalStrategy({ force: true, measuredSoc: value });
-    if (epoch === this.controlEpoch && (!current() || Date.now() >= expires)) {
-      this.planningSource = null;
-      this._lastStrategyInputHash = null;
+  async decideSlot(epoch, slot, starting = false) {
+    const current = () => epoch === this.controlEpoch && !this.controlStopped && !this.deleted
+      && slotStart(Date.now()) === slot;
+    if (!current() || this.releasePending || this.delivery?.charge) return false;
+    this.currentStrategy = null;
+    this._lastStrategyInputHash = null;
+    const inputs = await this.decisionInputs();
+    if (!current()) return false;
+    if (!inputs || !inputs.current()) return this.invalidPlan(epoch);
+    await this.calculateOptimalStrategy({ force: true, measuredSoc: inputs.soc, measuredCapacity: inputs.capacity });
+    if (!current() || !this.currentStrategy || this.currentStrategy.invalid) {
+      if (epoch === this.controlEpoch && !current()) this.currentStrategy = null;
+      return false;
+    }
+    const plan = this.currentStrategy;
+    if (starting) {
+      this.lastDataSlot = slot;
+      await this.collectCurrentData();
+    }
+    if (!current() || plan !== this.currentStrategy) {
+      if (epoch === this.controlEpoch && plan === this.currentStrategy) this.currentStrategy = null;
+      return false;
+    }
+    if (!inputs.current()) return this.invalidPlan(epoch);
+    // Reserve only at execution. Never retry a potentially dispatched write.
+    this.lastOptimizationSlot = slot;
+    try {
+      return await this.executeOptimizationStrategy(slot, inputs);
+    } catch (error) {
+      if (current() && !this.delivery?.running) {
+        this.currentStrategy = null;
+        if (error.code === 'BATTERY_NOT_NORMAL' && error.modeResult?.outcome === 'blocked'
+          && error.modeResult.verified === 0) this.lastOptimizationSlot = null;
+      }
+      throw error;
     }
   }
 
@@ -441,7 +447,6 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.controlStopped = true;
     this.startingControl = false;
     this.lastOptimizationSlot = null;
-    this.planningSource = null;
     this.priceSession = null;
     this.refreshPriceSettings = false;
     this.priceCache = [];
@@ -585,8 +590,6 @@ class EnergyOptimizerDevice extends RCTDevice {
       this.refreshPriceSettings = false;
       const recovering = prices && (!prices.complete || this.priceSession.degraded);
       if (recovering) {
-        this.planningSource = null;
-        this.lastOptimizationSlot = slot;
         await this.recoverPrices(epoch, prices);
         if (epoch !== this.controlEpoch) return;
       } else {
@@ -610,25 +613,10 @@ class EnergyOptimizerDevice extends RCTDevice {
       }
 
       if (recovering || !current()) return;
-      if (prices && (this.priceSession?.recoveredSlot === prices.start
-        || tibberPrices.coverage(this)?.start !== prices.start)) return;
       if (this.lastOptimizationSlot == null || slot > this.lastOptimizationSlot) {
-        const skipped = this.lastOptimizationSlot != null
-          && slot - this.lastOptimizationSlot > INTERVAL_MINUTES * 60000;
-        this.lastOptimizationSlot = slot;
-        if (!isQuarterHour || skipped) {
-          await this.replanMissedSlot(epoch, slot);
-          return;
-        }
-        this.planningSource = null;
-        this.log(`⚡ Optimization check triggered at ${now.toLocaleTimeString('de-DE')}`);
-        if (epoch !== this.controlEpoch) return;
-        await this.calculateOptimalStrategy({ force: true });
+        const applied = await this.decideSlot(epoch, slot);
         if (!current()) return;
         const plan = this.currentStrategy;
-        const applied = await this.executeOptimizationStrategy(slot);
-        if (!current()) return;
-        if (applied === true) this.rememberPlanningSource();
         if (applied === true && this.configUnavailable && epoch === this.controlEpoch
           && !this.controlStopped && !this.deleted && !this.releasePending && this.getCapabilityValue('onoff')
           && plan && !plan.invalid && plan === this.currentStrategy && prices?.complete
@@ -655,7 +643,6 @@ class EnergyOptimizerDevice extends RCTDevice {
     const state = tibberPrices.coverage(this);
     if (!state) return;
     this.priceSession.degraded = !state.complete;
-    if (state.complete) this.priceSession.recoveredSlot = state.start;
     const key = state.complete ? 'status.prices_ready' : 'status.prices_incomplete';
     await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__(key));
   }
@@ -708,14 +695,14 @@ class EnergyOptimizerDevice extends RCTDevice {
    * Calculate optimal charging strategy based on price data
    * Uses cached price data - does NOT fetch from API
    */
-  async calculateOptimalStrategy({ force = false, measuredSoc } = {}) {
+  async calculateOptimalStrategy({ force = false, measuredSoc, measuredCapacity } = {}) {
     const epoch = this.controlEpoch;
     try {
       if (tibberPrices.coverage(this)?.complete === false) {
         await this.invalidPlan(epoch);
         return;
       }
-      await strategyCalculationService.calculateOptimalStrategy(this, { force, measuredSoc });
+      await strategyCalculationService.calculateOptimalStrategy(this, { force, measuredSoc, measuredCapacity });
     } catch (error) {
       if (epoch === this.controlEpoch) {
         this.currentStrategy = null;
@@ -800,9 +787,9 @@ class EnergyOptimizerDevice extends RCTDevice {
   /**
    * Execute the current optimization strategy
    */
-  async executeOptimizationStrategy(slot = slotStart(Date.now())) {
+  async executeOptimizationStrategy(slot = slotStart(Date.now()), inputs) {
     if (tibberPrices.coverage(this)?.complete === false) return this.invalidPlan(this.controlEpoch);
-    return strategyExecutionService.executeOptimizationStrategy(this, this.controlEpoch, slot);
+    return strategyExecutionService.executeOptimizationStrategy(this, this.controlEpoch, slot, inputs);
   }
 
   /**
@@ -824,6 +811,7 @@ class EnergyOptimizerDevice extends RCTDevice {
       && (decision.dispatchSlot == null || slotStart(Date.now()) === decision.dispatchSlot)
       && (!decision.slot?.charge || (this.delivery === decision.slot && Date.now() < decision.slot.deadline))
       && Boolean(plan) && plan === this.currentStrategy && !plan.invalid
+      && (!decision.inputs || decision.inputs.current())
       && (decision.mode === 'NORMAL' || (Date.now() < decision.socExpires
         && tibberPrices.coverage(this)?.complete !== false));
     if (!current()) return false;
