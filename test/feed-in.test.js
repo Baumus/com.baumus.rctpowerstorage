@@ -43,7 +43,9 @@ test.each([0, 0.07, 0.12])('PV opportunity cost %p once per AC kWh, not per deli
   } = solve(
     tariff, [-0.20, 0.125], [4000, 0], [0, 4000],
   );
-  const stored = tariff < 0.125 * 0.9216 ? 1 : 0;
+  const stored = 1; // Neither NORMAL nor CONSTANT can decline PV.
+  expect(economics.exportEnergyKWh).toBeCloseTo(0, 7);
+  expect(economics.optimizedCost).toBeCloseTo(0.0784 * 0.125, 7);
   expect(totalGridChargeKWh).toBe(0);
   expect(totalSolarChargeKWh).toBeCloseTo(stored, 7);
   expect(plannedCharging.solarTariffEurPerKWh).toBe(tariff);
@@ -57,10 +59,21 @@ test.each([0, 0.07, 0.12])('PV opportunity cost %p once per AC kWh, not per deli
 test.each([0, 0.07, 0.12])('fill before PV only if grid beats tariff %p', function(tariff) {
   const plan = solve(tariff, [0.08, -0.2, 0.3], [0, 4000, 0], [0, 0, 4000]);
   const grid = tariff > 0.08;
+  expect(plan.totalSolarChargeKWh).toBeCloseTo(grid ? 0 : 1, 7);
+  expect(plan.totalGridChargeKWh).toBeCloseTo(grid ? 1 : 0, 7);
   expect(plan.decision.mode).toBe(grid ? 'CHARGE' : 'CONSTANT');
   expect(plan.chargeIntervals).toMatchObject([{ index: grid ? 0 : 1 }]);
   expect(plan.economics.exportRevenueEur).toBeCloseTo(grid ? tariff : 0, 7);
   expect(plan.economics.importCostEur).toBeCloseTo((grid ? 0.08 : 0) + 0.0784 * 0.3, 7);
+});
+
+test('re-optimize the preceding grid slot when relaxed rejection beats both sources', function() {
+  // Avoiding 4.608 ct is worth less than either input, but PV cannot be declined.
+  const plan = solve(0.12, [0.08, 0.2, 0.05], [0, 4000, 0], [0, 0, 4000]);
+  expect(plan.decision.mode).toBe('CHARGE');
+  expect(plan.totalGridChargeKWh).toBeCloseTo(1, 7);
+  expect(plan.economics.exportRevenueEur).toBeCloseTo(0.12, 7);
+  expect(plan.economics.optimizedCost).toBeCloseTo(0.08 + 0.0784 * 0.05 - 0.12, 7);
 });
 
 test('negative import prices do not create an export credit without PV', function() {

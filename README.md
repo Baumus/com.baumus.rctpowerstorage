@@ -12,8 +12,8 @@ A Homey app for monitoring the RCT Power Storage DC. RCT Power is a registered t
 
 The optional Energy Optimizer plans **Tibber imports minus PV export revenue**.
 Set the fixed feed-in tariff in the optimizer’s advanced settings (ct/kWh,
-default 7, zero allowed). Export is not guaranteed: the inverter can still
-absorb surplus PV. See [economics and control limits](docs/import-cost.md).
+default 7, zero allowed). Only surplus left after modeled automatic
+battery charging earns export revenue. See [economics and control limits](docs/import-cost.md).
 
 ## Devices
 

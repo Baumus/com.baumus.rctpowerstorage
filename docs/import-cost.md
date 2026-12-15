@@ -17,14 +17,20 @@ The baseline is Σ[Dp−Sf]; the LP and exclusive candidate comparison add
 only (G−B)p + Pf. No battery export (B ≤ D), no grid credit. Even at
 negative p the planner blocks G whenever S > 0: a conservative exclusion
 of mixed charging because the CHARGE timer budgets grid kWh alone.
-This may miss cheap top-ups. Consecutive surplus slots with identical PV
-value fill earliest first within power caps, then replay for feasibility.
+This may miss cheap top-ups. In NORMAL and CONSTANT, P is mandatory:
+min(S, charge power × remaining hours, free kWh to the modeled ceiling / η).
+Replay every slot from initial inventory, checking both inventories, limits
+and any terminal equality. Rank only feasible replayed flows. If the relaxed
+LP underfills a surplus run, re-solve both possibilities: all input limits
+bind or the run ends full. The shared eight-solve/500 ms budget can leave
+a suboptimal plan or no feasible candidate; never fall back to free rejection.
 
 Plan economics are forecasts, not meter bills: baselineCost and optimizedCost
 are net EUR. importCostEur and importReductionEur are Tibber only;
 exportRevenueEur credits residual PV, foregoneExportRevenueEur is informational
 (not subtracted again). At 4% loss each way, storing 1 AC kWh avoids
-0.9216 × 12.5 = 11.52 ct: store at 0/7 ct, prefer export at 12 ct.
+0.9216 × 12.5 = 11.52 ct. With free space even at 12 ct the battery
+absorbs this energy, losing 0.48 ct versus the no-battery baseline.
 A preceding 8 ct grid slot can instead fill the battery before PV at 12 ct.
 
 Execution: decideBatteryMode can choose CHARGE before PV instead of CONSTANT.
@@ -32,7 +38,7 @@ Future grid purchases below f qualify for the existing headroom heuristic,
 not a guaranteed reservation. NORMAL and CONSTANT (discharge lock) can both
 absorb excess PV; neither guarantees deliberate rejection of PV. Sunrise,
 kickstart, active export handling, target/reserve and handback remain in force.
-With free space an export-only plan may therefore overestimate revenue.
+Actual generation, load, charge rate and usable ceiling may differ from forecasts.
 No forced battery feed-in or new inverter command. See test/feed-in.test.js
 and docs/dispatch-replay.md; offline replay is not evidence of hardware savings.
 

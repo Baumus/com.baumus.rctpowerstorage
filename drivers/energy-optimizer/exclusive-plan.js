@@ -48,27 +48,43 @@ function inspect(result, constraints, slots, efficiency, tariff) {
   };
 }
 
-// Both NORMAL and CONSTANT may absorb PV as soon as it arrives.
-// Within a surplus run there is no grid charge or discharge. At fixed
-// tariff, filling earliest first preserves cost and the run's final SoC.
-function preferEarlySolar(result, constraints, count) {
+// Both NORMAL and CONSTANT absorb PV. Replay from the initial energy,
+// not the relaxed states. Locate the first run needing re-optimization.
+function absorbSolar(result, constraints, count, efficiency) {
   const flows = { ...result };
+  let stored = constraints.soc0_eqMax.max;
   let start = 0;
-  while (start < count) {
-    let end = start;
-    let available = 0;
-    while (end < count && constraints[`scCap_${end}`].max > 0) {
-      available += result[`sc_${end}`] || 0;
-      end += 1;
+  let extra = 0;
+  let conflict;
+  for (let t = 0; t < count; t += 1) {
+    const surplus = constraints[`scCap_${t}`].max;
+    const room = Math.max(0, constraints[`sCap_${t}`].max - stored);
+    const solar = Math.min(surplus, constraints[`cCap_${t}`].max, room / efficiency);
+    flows[`sc_${t}`] = solar;
+    stored += (solar + (result[`c_${t}`] || 0)) * efficiency
+      - ((result[`d0_${t}`] || 0) + (result[`d1_${t}`] || 0)) / efficiency;
+    extra += solar - (result[`sc_${t}`] || 0);
+    if (!surplus || !constraints[`scCap_${t + 1}`]?.max) {
+      if (!conflict && extra > TOLERANCE) conflict = { start, end: t };
+      start = t + 1;
+      extra = 0;
     }
-    for (let t = start; t < end; t += 1) {
-      const amount = Math.min(available, constraints[`scCap_${t}`].max, constraints[`cCap_${t}`].max);
-      flows[`sc_${t}`] = amount;
-      available -= amount;
-    }
-    start = end + 1;
   }
-  return flows;
+  return { flows, conflict };
+}
+
+// No grid or discharge during a surplus run. Either every AC limit
+// binds or the run ends full. Both branches retain prior restrictions.
+function branchSolar(pending, constraints, { start, end }) {
+  const key = `sCap_${end}`;
+  pending.push({ ...constraints, [key]: { ...constraints[key], min: constraints[key].max } });
+  const absorb = { ...constraints };
+  for (let t = start; t <= end; t += 1) {
+    const cap = `scCap_${t}`;
+    const min = Math.min(constraints[cap].max, constraints[`cCap_${t}`].max);
+    absorb[cap] = { ...constraints[cap], min };
+  }
+  pending.push(absorb);
 }
 
 function solveExclusive(model, slots, efficiency, options, start) {
@@ -90,10 +106,14 @@ function solveExclusive(model, slots, efficiency, options, start) {
 
     const { conflicts, cost } = candidate;
     if (!conflicts.length) {
-      if (!best || cost < best.cost) {
-        const early = preferEarlySolar(result, constraints, slots.length);
-        const checked = inspect(early, constraints, slots, efficiency, tariff);
-        best = checked && !checked.conflicts.length ? checked : candidate;
+      const { flows, conflict } = absorbSolar(result, constraints, slots.length, efficiency);
+      const checked = inspect(flows, constraints, slots, efficiency, tariff);
+      if (checked && !checked.conflicts.length && (!best || checked.cost < best.cost)) {
+        best = checked;
+      }
+      // Relaxed cost is only a lower bound, never a fallback plan.
+      if (conflict && (!best || cost < best.cost - TOLERANCE)) {
+        branchSolar(pending, constraints, conflict);
       }
     } else {
       // Branch on the first conflict, keeping earlier restrictions in
