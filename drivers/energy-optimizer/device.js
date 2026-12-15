@@ -484,6 +484,11 @@ class EnergyOptimizerDevice extends RCTDevice {
         if (epoch !== this.controlEpoch) return;
       }
 
+      // Check the running override before any price fetch or replanning.
+      if (this.controlledId || this.releasePending) {
+        if (!await strategyExecutionService.checkActiveSoc(this, epoch) || epoch !== this.controlEpoch) return;
+      }
+
       // 1. Check for daily price fetch (at configured hour, minute 0)
       const fetchHour = this.getSettingOrDefault('daily_fetch_hour', DEFAULT_DAILY_FETCH_HOUR);
       if (currentHour === fetchHour && currentMinute === 0 && this.lastDailyFetchDate !== currentDate) {
@@ -674,7 +679,8 @@ class EnergyOptimizerDevice extends RCTDevice {
   async applyBatteryMode(batteryDevice, decision, epoch = this.controlEpoch) {
     const plan = this.currentStrategy;
     const current = () => !this.controlStopped && !this.deleted && epoch === this.controlEpoch
-      && Boolean(plan) && plan === this.currentStrategy && !plan.invalid;
+      && Boolean(plan) && plan === this.currentStrategy && !plan.invalid
+      && (decision.mode === 'NORMAL' || Date.now() < decision.socExpires);
     if (!current()) return false;
     const { id } = batteryDevice.getData();
     if (this.controlledId && this.controlledId !== id) {

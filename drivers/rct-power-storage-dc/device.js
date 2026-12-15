@@ -60,7 +60,9 @@ class MyDevice extends RCTDevice {
     // Error handling for connection errors
     try {
       // Query tower count and per-tower capacity for accurate system totals
-      const towerCount = await this.conn.query(Identifier.BATTERY_SYSTEM_TOWER_COUNT).catch(() => 1);
+      const towerCount = await this.conn.query(Identifier.BATTERY_SYSTEM_TOWER_COUNT).catch(() => null);
+      // The display's single-tower fallback is not evidence for automatic control.
+      this._controlTowerCount = towerCount;
       this._batteryTowerCount = (typeof towerCount === 'number' && towerCount >= 1) ? towerCount : 1;
 
       const bcapacity1 = await this.conn.queryFloat32(Identifier.BATTERY_TOWER_1_CAPACITY_AH);
@@ -302,6 +304,7 @@ class MyDevice extends RCTDevice {
       }
       this.conn = null;
     }
+    if (error.modeResult) step = ['strategy', 'external power', 'grid power'][error.modeResult.verified] || step;
     const result = step === 'connection' || step === 'strategy' ? 'unknown' : 'partial';
     const failure = new Error(`Inverter mode ${result} at ${step}: ${error.message}`, { cause: error });
     failure.code = error.code;
@@ -313,6 +316,27 @@ class MyDevice extends RCTDevice {
       this.log('Error reporting unavailable device:', statusError);
     }
     throw failure;
+  }
+
+  // Control must not reuse a persisted Homey capability or substitute tower 1 on failure.
+  async readControlSoc() {
+    await this.ensureConnection({ throwOnError: true });
+    const { conn } = this;
+    const read = async (register) => {
+      conn.cache.entries.delete(register.id);
+      const value = await conn.queryFloat32(register);
+      if (!Number.isFinite(value) || value < 0 || value > 1) throw new Error('Invalid tower SoC');
+      return value;
+    };
+    const first = await read(Identifier.BATTERY_TOWER_1_SOC);
+    if (this._controlTowerCount === 1) return Math.round(first * 100);
+    const a = this._tower1CapacityKWh;
+    const b = this._tower2CapacityKWh;
+    if (this._controlTowerCount !== 2 || !(a > 0 && b > 0) || !Number.isFinite(a + b)) {
+      throw new Error('Unknown battery configuration');
+    }
+    const second = await read(Identifier.BATTERY_TOWER_2_SOC);
+    return Math.round(100 * ((first * a + second * b) / (a + b)));
   }
 
   // Set Inverter to disable battery discharge mode
@@ -330,16 +354,12 @@ class MyDevice extends RCTDevice {
     let step = 'connection';
     try {
       await this.ensureConnection({ throwOnError: true });
-      if (guard && !await guard.before()) return;
-      const write = guard ? guard.write : this.conn.write.bind(this.conn);
-      // Set the inverter to disable battery discharge mode
       step = 'strategy';
-      await write(Identifier.POWER_MNG_SOC_STRATEGY, SOCStrategy.EXTERNAL);
-      step = 'external power';
-      await write(Identifier.POWER_MNG_BATTERY_POWER_EXTERN_W, 0);
-      step = 'grid power';
-      await write(Identifier.POWER_MNG_USE_GRID_POWER_ENABLE, true);
-      if (guard && !guard.current()) return;
+      if (!await modeControl.writeMode(this, [
+        SOCStrategy.EXTERNAL,
+        0,
+        true,
+      ], guard)) return;
       step = 'SOC reporting';
       await this.setCapSOCStrategy(SOCStrategy.toString(SOCStrategy.EXTERNAL));
     } catch (error) {
@@ -370,16 +390,12 @@ class MyDevice extends RCTDevice {
     let step = 'connection';
     try {
       await this.ensureConnection({ throwOnError: true });
-      if (guard && !await guard.before()) return;
-      const write = guard ? guard.write : this.conn.write.bind(this.conn);
-      // Set the inverter to enable solar charging mode
       step = 'strategy';
-      await write(Identifier.POWER_MNG_SOC_STRATEGY, Object.entries(SOCStrategy).find(([_, value]) => SOCStrategy.toString(value) === defaultSocStrategy)?.[1] ?? null);
-      step = 'external power';
-      await write(Identifier.POWER_MNG_BATTERY_POWER_EXTERN_W, defaultMaxGridChargePower);
-      step = 'grid power';
-      await write(Identifier.POWER_MNG_USE_GRID_POWER_ENABLE, defaultUseGridPowerEnabled);
-      if (guard && !guard.current()) return;
+      if (!await modeControl.writeMode(this, [
+        Object.entries(SOCStrategy).find(([_, value]) => SOCStrategy.toString(value) === defaultSocStrategy)?.[1] ?? null,
+        defaultMaxGridChargePower,
+        defaultUseGridPowerEnabled,
+      ], guard)) return;
       step = 'SOC reporting';
       await this.setCapSOCStrategy(defaultSocStrategy);
     } catch (error) {
@@ -408,16 +424,12 @@ class MyDevice extends RCTDevice {
     let step = 'connection';
     try {
       await this.ensureConnection({ throwOnError: true });
-      if (guard && !await guard.before()) return;
-      const write = guard ? guard.write : this.conn.write.bind(this.conn);
-      // Set the inverter to enable grid charging mode
       step = 'strategy';
-      await write(Identifier.POWER_MNG_SOC_STRATEGY, SOCStrategy.EXTERNAL);
-      step = 'external power';
-      await write(Identifier.POWER_MNG_BATTERY_POWER_EXTERN_W, -1 * maxGridPower);
-      step = 'grid power';
-      await write(Identifier.POWER_MNG_USE_GRID_POWER_ENABLE, true);
-      if (guard && !guard.current()) return;
+      if (!await modeControl.writeMode(this, [
+        SOCStrategy.EXTERNAL,
+        -1 * maxGridPower,
+        true,
+      ], guard)) return;
       step = 'SOC reporting';
       await this.setCapSOCStrategy(SOCStrategy.toString(SOCStrategy.EXTERNAL));
     } catch (error) {

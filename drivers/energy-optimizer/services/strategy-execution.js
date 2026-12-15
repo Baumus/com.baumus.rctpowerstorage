@@ -1,9 +1,10 @@
 'use strict';
 
-const { decideBatteryMode, BATTERY_MODE } = require('../strategy-execution-core');
+const { decideBatteryMode, BATTERY_MODE, canGridCharge } = require('../strategy-execution-core');
 const {
   INTERVAL_MINUTES,
   DEFAULT_MIN_SOC_THRESHOLD,
+  DEFAULT_TARGET_SOC,
   GRID_SOLAR_THRESHOLD_W,
   GRID_CONSUMPTION_THRESHOLD_W,
 } = require('../constants');
@@ -158,13 +159,64 @@ function getSunrisePriorityContext(host, now) {
   };
 }
 
-/**
- * Execute the current optimization strategy.
- * Host-based service module: operates on the EnergyOptimizerDevice instance.
- */
+const SOC_MAX_AGE_MS = 10000;
+
+function gridTarget(host) {
+  return Number(host.getSettingOrDefault('target_soc', DEFAULT_TARGET_SOC));
+}
+
+async function sampleSoc(host, battery) {
+  const started = Date.now();
+  let timer;
+  try {
+    const value = await Promise.race([
+      battery.readControlSoc(),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(null), SOC_MAX_AGE_MS);
+      }),
+    ]);
+    const age = Date.now() - started;
+    if (age >= 0 && age < SOC_MAX_AGE_MS && Number.isFinite(value) && value >= 0 && value <= 100) {
+      return { value, expires: started + SOC_MAX_AGE_MS };
+    }
+  } catch (error) {
+    host.error('Control SoC unavailable', error);
+  } finally {
+    clearTimeout(timer);
+  }
+  return { value: null };
+}
+
+async function handback(host, epoch, reason) {
+  if (host.controlStopped || host.controlEpoch !== epoch) return false;
+  host.log(`${reason} → NORMAL: return optimizer override to RCT defaults`);
+  await host.releaseOverride(true);
+  if (host.controlStopped || host.controlEpoch !== epoch) return false;
+  const key = host.releasePending ? 'status.release_pending' : 'status.battery_use_enabled';
+  await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__(key));
+  if (host.releasePending) return false;
+  host.lastBatteryMode = BATTERY_MODE.NORMAL;
+  host.updateLiveEnergyState?.({ decisionMode: BATTERY_MODE.NORMAL, decisionReason: reason });
+  return true;
+}
+
+async function checkActiveSoc(host, epoch) {
+  if (host.releasePending) return handback(host, epoch, 'Reconcile pending release');
+  const mode = host.lastBatteryMode;
+  if (mode !== BATTERY_MODE.CHARGE && mode !== BATTERY_MODE.CONSTANT) return true;
+  const { value } = await sampleSoc(host, host.controlledBattery);
+  if (host.controlEpoch !== epoch || host.controlStopped || mode !== host.lastBatteryMode) return false;
+  if (value === null) return handback(host, epoch, 'Unknown SoC');
+  const target = gridTarget(host);
+  if (mode === BATTERY_MODE.CHARGE && !canGridCharge(value, target)) {
+    return handback(host, epoch, `Grid target reached or invalid (SoC ${value}%, target ${target}%)`);
+  }
+  return true;
+}
+
 async function executeOptimizationStrategy(host, epoch) {
   host.log('\n🔄 === EXECUTING OPTIMIZATION STRATEGY ===');
-  const now = new Date();
+  let now = new Date();
   host.log(`Timestamp: ${now.toLocaleString('de-DE', { timeZone: 'Europe/Berlin' })}`);
 
   if (host.controlStopped || (host.controlStopped == null && !host.getCapabilityValue('onoff'))) {
@@ -231,13 +283,15 @@ async function executeOptimizationStrategy(host, epoch) {
   const batteryDevice = host.getDeviceById('rct-power-storage-dc', batteryDeviceId);
 
   if (!batteryDevice) {
-    host.error(`Battery device not found with ID: ${batteryDeviceId}`);
-    const message = host.homey.__('error.battery_not_found');
-    await host.setCapabilityValueIfChanged('optimizer_status', message);
-    throw new Error(message);
+    await handback(host, epoch, 'Battery not found');
+    throw new Error(host.homey.__('error.battery_not_found'));
   }
-
-  const currentSocPercent = host.getCapabilitySafe(batteryDevice, 'measure_battery');
+  const plan = host.currentStrategy;
+  if (!plan || plan.invalid) return host.invalidPlan(epoch);
+  const { value: currentSocPercent, expires } = await sampleSoc(host, batteryDevice);
+  if (host.controlEpoch !== epoch || host.controlStopped || host.currentStrategy !== plan) return false;
+  if (currentSocPercent === null) return handback(host, epoch, 'Unknown SoC');
+  now = new Date();
   const batteryPower = host.getCapabilitySafe(batteryDevice, 'measure_power');
   const minSocThresholdPercent = parseFloat(host.getSettingOrDefault('min_soc_threshold', DEFAULT_MIN_SOC_THRESHOLD));
   const sunrisePriority = getSunrisePriorityContext(host, now);
@@ -254,6 +308,7 @@ async function executeOptimizationStrategy(host, epoch) {
     solarProductionW,
     lastMode: host.lastBatteryMode,
     currentSocPercent,
+    targetSocPercent: gridTarget(host),
     minSocThresholdPercent,
     thresholds: {
       solarThreshold: GRID_SOLAR_THRESHOLD_W,
@@ -306,10 +361,17 @@ async function executeOptimizationStrategy(host, epoch) {
     return host.invalidPlan(epoch);
   }
 
+  if (decision.handback) return handback(host, epoch, decision.reason);
+  decision = { ...decision, socExpires: expires };
+
   // Execute the decided mode
   try {
     const applied = await host.applyBatteryMode(batteryDevice, decision, epoch);
-    if (applied === false || host.controlEpoch !== epoch) return false;
+    if (host.controlEpoch !== epoch) return false;
+    if (applied === false) {
+      if (Date.now() >= expires) return handback(host, epoch, 'Expired SoC');
+      return false;
+    }
 
     // Store current mode for next comparison
     host.lastBatteryMode = decision.mode;
@@ -332,5 +394,6 @@ async function executeOptimizationStrategy(host, epoch) {
 }
 
 module.exports = {
+  checkActiveSoc,
   executeOptimizationStrategy,
 };

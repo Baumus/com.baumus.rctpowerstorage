@@ -1,11 +1,16 @@
 'use strict';
 
 const {
-  decideBatteryMode,
+  decideBatteryMode: decideWithSoc,
   findCurrentIntervalIndex,
   hasModeChanged,
   BATTERY_MODE,
 } = require('../drivers/energy-optimizer/strategy-execution-core');
+
+// Existing dispatch scenarios assume a known mid-range battery.
+function decideBatteryMode(params) {
+  return decideWithSoc({ currentSocPercent: 50, ...params });
+}
 
 describe('strategy-execution-core', () => {
   // Helper to create price cache

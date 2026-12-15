@@ -1,6 +1,6 @@
 'use strict';
 
-const { SOLAR_FEED_IN_TARIFF_EUR_PER_KWH } = require('./constants');
+const { DEFAULT_TARGET_SOC, SOLAR_FEED_IN_TARIFF_EUR_PER_KWH } = require('./constants');
 
 /**
  * Strategy execution logic - pure functions for battery mode decisions
@@ -15,6 +15,10 @@ const BATTERY_MODE = {
   CONSTANT: 'CONSTANT', // Prevent battery discharge (solar excess still charges battery)
   IDLE: 'IDLE', // No action needed
 };
+
+function canGridCharge(soc, target) {
+  return Number.isFinite(target) && target <= 100 && soc < target;
+}
 
 /**
  * Find the index of the current interval in the price cache
@@ -104,11 +108,18 @@ function decideBatteryMode(params) {
     solarProductionW = null,
     lastMode = null,
     currentSocPercent = null,
+    targetSocPercent = DEFAULT_TARGET_SOC,
     minSocThresholdPercent = null,
     sunrisePriority = null,
     thresholds = { solarThreshold: -300, consumptionThreshold: 300 },
     intervalMinutes = 15,
   } = params;
+
+  if (!Number.isFinite(currentSocPercent) || currentSocPercent < 0 || currentSocPercent > 100) {
+    return {
+      mode: BATTERY_MODE.NORMAL, intervalIndex: -1, handback: true, reason: 'Unknown SoC → NORMAL (RCT defaults)',
+    };
+  }
 
   // Validate inputs
   if (!now || !(now instanceof Date)) {
@@ -216,6 +227,14 @@ function decideBatteryMode(params) {
     // Battery_Mode.CHARGE must only be used for charging from grid.
     // Backwards compatibility: if the strategy doesn't specify sources, assume it is a grid-charge slot.
     if (hasPlannedGridCharge || (!hasPlannedSolarCharge && !hasPlannedGridCharge)) {
+      if (!canGridCharge(currentSocPercent, targetSocPercent)) {
+        return {
+          mode: BATTERY_MODE.NORMAL,
+          intervalIndex: currentIntervalIndex,
+          handback: true,
+          reason: `Grid target reached or invalid (SoC ${currentSocPercent}%, target ${targetSocPercent}%) → NORMAL (RCT defaults)`,
+        };
+      }
       return {
         mode: BATTERY_MODE.CHARGE,
         intervalIndex: currentIntervalIndex,
@@ -261,7 +280,7 @@ function decideBatteryMode(params) {
       return {
         mode: BATTERY_MODE.NORMAL,
         intervalIndex: currentIntervalIndex,
-        reason: `Low SoC (${currentSocPercent.toFixed(1)}% <= ${minSocThresholdPercent.toFixed(1)}%) → NORMAL (battery will not discharge below threshold)`,
+        reason: `Low SoC (${currentSocPercent.toFixed(1)}% <= ${minSocThresholdPercent.toFixed(1)}%) → NORMAL (RCT manages battery protection)`,
       };
     }
     return {
@@ -363,6 +382,7 @@ function decideBatteryMode(params) {
 }
 
 module.exports = {
+  canGridCharge,
   decideBatteryMode,
   findCurrentIntervalIndex,
   hasModeChanged,

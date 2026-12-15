@@ -581,3 +581,32 @@ The settings page now includes a debug section showing:
 - Jest Documentation: https://jestjs.io/
 - Homey SDK: https://apps.developer.homey.app/
 - JavaScript Testing Best Practices: https://github.com/goldbergyoni/javascript-testing-best-practices
+
+## Optimizer execution SoC guard (#9)
+
+Before a dispatch, read RCT tower SoC directly rather than trusting a Homey
+capability (its value may be unchanged or persisted). Evict each tower's cached
+register before reading. Use the same capacity-weighted, whole-percent scale
+as the battery display; both readings are required for two towers. The sample
+must be less than 10 seconds old from request start, including queue time.
+Each mode is one public writeMode plan (rctjavalib ba60e28). Its per-plan
+signal checks validity synchronously when the library polls aborted, including
+after queue and status waits. Recheck that contract on pin changes. A socket
+change after status fails closed. Verification reads and protective INTERNAL
+remain unconditional. Only a cleanly cancelled verified prefix permits
+ownership-checked handback; unknown delivery requires reconciliation, not
+automatic replay. Cancellation cannot recall bytes accepted by TCP.
+A timeout, missing or invalid reading means NORMAL. No sample is reused for
+the next dispatch.
+
+While the tile is ON, the existing optimizer heartbeat checks active CHARGE
+and CONSTANT before scheduled work (default 30 seconds, configurable 10–59
+seconds). Busy ticks can be skipped; this is not a real-time physical limit.
+At or above target_soc, grid charging is handed back, not PV charging. The
+discharge threshold only hands control to RCT; RCT manages protection and
+any undershoot. The next normal execution requires a fresh sample and valid
+plan. Handback uses the #7 ownership check and configured defaults; failed
+releases remain visible and are reconciled, not blindly retried.
+
+Offline: run `npm test -- --runInBand test/control-soc.test.js test/optimizer-handover.test.js`.
+The 35-day replay uses its own 100% planning target, not the 85% default.

@@ -55,6 +55,28 @@ async function warn(device, error) {
   throw error;
 }
 
+// writeMode polls signal.aborted immediately before dispatch. A scheduled
+// timeout alone can run too late behind queued microtasks.
+async function writeMode(device, values, guard) {
+  if (guard && !await guard.before()) return false;
+  const steps = registers.map((identifier, i) => ({ identifier, value: values[i] }));
+  const result = await device.conn.writeMode(steps, { signal: guard?.signal });
+  const { outcome, verified, error } = result;
+  if (outcome === 'verified' && verified === steps.length) {
+    if (guard) guard.confirm(values);
+    return !guard || guard.current();
+  }
+  // Only a clean stop before dispatch can confer ownership of a prefix.
+  if (guard && !error && ((outcome === 'cancelled' && verified === 0)
+    || (outcome === 'partial' && verified > 0 && verified < steps.length))) {
+    guard.confirm(values.slice(0, verified));
+    return false;
+  }
+  const failure = error || new Error(`Mode request ${outcome}`);
+  failure.modeResult = { outcome, verified };
+  throw failure;
+}
+
 function apply(device, operation, control) {
   return enqueue(device, async () => {
     if (!control) {
@@ -62,33 +84,59 @@ function apply(device, operation, control) {
       await clear(device);
       return operation();
     }
-    const { owner, current, override } = control;
+    const { owner, override } = control;
+    let cancelled = false;
+    const current = () => {
+      if (!control.current()) cancelled = true;
+      return !cancelled;
+    };
+    const signal = {
+      get aborted() {
+        return !current();
+      },
+    };
     if (!current()) return false;
     let expected;
     let started = false;
     let wrote = false;
-    const previous = device.getStoreValue(KEY);
+    let previous = device.getStoreValue(KEY);
+    if (previous?.uncertain) {
+      // An unverified write cannot establish ownership, even if the new
+      // request matches it. Only confirmed defaults permit automatic re-entry.
+      try {
+        expected = await readMode(device);
+        if (!same(expected, defaults(device))) {
+          throw new Error('Inverter override not confirmed; check manually');
+        }
+        await clear(device);
+        previous = null;
+      } catch (error) {
+        return warn(device, error);
+      }
+      if (!current()) return false;
+    }
     const before = async () => {
       if (!current()) return false;
-      if (override) expected = await readMode(device);
+      if (override && !expected) expected = await readMode(device);
       if (!current()) return false;
       // A crash or failed verification must never confer ownership.
       await device.setStoreValue(KEY, { owner, uncertain: true });
       started = true;
       return current();
     };
-    const write = async (register, value) => {
-      if (!current()) return;
-      await device.conn.write(register, value);
-      wrote = true;
+    const confirm = (values) => {
+      wrote = values.length > 0;
       if (override) {
-        const index = registers.indexOf(register);
-        if (index === 0) expected[index] = SOCStrategy.toString(value);
-        else expected[index] = Number(value);
+        values.forEach((value, i) => {
+          expected[i] = i === 0 ? SOCStrategy.toString(value) : Number(value);
+        });
       }
+      if (values.length < registers.length) cancelled = true;
     };
     try {
-      await operation({ before, write, current });
+      await operation({
+        before, confirm, current, signal,
+      });
       if (!started) return false;
       if (!wrote) {
         if (previous) await device.setStoreValue(KEY, previous);
@@ -136,4 +184,4 @@ function release(device, owner, allowWrite) {
   });
 }
 
-module.exports = { apply, release };
+module.exports = { apply, release, writeMode };

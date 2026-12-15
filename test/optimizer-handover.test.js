@@ -13,6 +13,10 @@ const Optimizer = require('../drivers/energy-optimizer/device');
 const Battery = require('../drivers/rct-power-storage-dc/device');
 const { Identifier, SOCStrategy } = require('../lib/rctjavalib/datagram');
 
+const Connection = require('../lib/rctjavalib/connection');
+const Parser = require('../lib/rctjavalib/parse');
+const { Command, Datagram } = require('../lib/rctjavalib/datagram');
+
 const strategy = Identifier.POWER_MNG_SOC_STRATEGY;
 const power = Identifier.POWER_MNG_BATTERY_POWER_EXTERN_W;
 const grid = Identifier.POWER_MNG_USE_GRID_POWER_ENABLE;
@@ -50,13 +54,29 @@ function fixture() {
     battery_capacity: 10,
   };
   const conn = {
+    async writeMode(steps, { signal }) {
+      let verified = 0;
+      for (const { identifier, value } of steps) {
+        if (signal?.aborted) return { outcome: verified ? 'partial' : 'cancelled', verified };
+        try {
+          await this.write(identifier, value);
+        } catch (error) {
+          if (error.code === 'BATTERY_NOT_NORMAL') throw error;
+          return { outcome: 'unknown', verified, error };
+        }
+        verified += 1;
+      }
+      return { outcome: 'verified', verified };
+    },
     cache: { entries: new Map() },
+    queryFloat32: jest.fn(async () => 0.5),
     close: jest.fn(),
     query: jest.fn(async (reg) => (reg === strategy ? SOCStrategy.toString(values.get(reg)) : Number(values.get(reg)))),
     write: jest.fn(async (reg, value) => values.set(reg, value)),
   };
   const battery = Object.assign(new Battery(), sdk('battery', journal), {
     conn,
+    _controlTowerCount: 1,
     getSetting: (key) => settings[key],
     getCapabilityValue: () => 50,
     setCapSOCStrategy: jest.fn(),
@@ -121,6 +141,274 @@ describe('Energy Optimizer tile', function() {
 
   afterEach(function() {
     return jest.useRealTimers();
+  });
+
+  async function checkLostSoc(mode, writes) {
+    const { boot, conn } = fixture();
+    if (mode === 'CONSTANT') optimizeStrategyWithLp.mockReturnValue({ ...plan(), chargeIntervals: [] });
+    const { toggle, host } = await boot();
+    await toggle(true);
+    jest.advanceTimersByTime(90000);
+    conn.queryFloat32.mockRejectedValueOnce(new Error('offline'));
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual([...writes, ...normal]);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+    expect(optimizeStrategyWithLp).toHaveBeenCalledTimes(1);
+    conn.queryFloat32.mockResolvedValueOnce(NaN);
+    await host.executeOptimizationStrategy();
+    expect(conn.write).toHaveBeenCalledTimes(6);
+    await host.executeOptimizationStrategy();
+    expect(conn.write.mock.calls).toEqual([...writes, ...normal, ...writes]);
+  }
+
+  test('CHARGE releases on lost SoC between planning ticks', async function() {
+    await checkLostSoc('CHARGE', charge);
+  });
+
+  test('CONSTANT releases on lost SoC between planning ticks', async function() {
+    await checkLostSoc('CONSTANT', hold);
+  });
+
+  test('control bypasses cached SoC and requires both towers', async function() {
+    const { battery, conn } = fixture();
+    battery._controlTowerCount = 2;
+    battery._tower1CapacityKWh = 1;
+    battery._tower2CapacityKWh = 3;
+    conn.cache.entries.set(Identifier.BATTERY_TOWER_1_SOC.id, 0.1);
+    conn.cache.entries.set(Identifier.BATTERY_TOWER_2_SOC.id, 0.1);
+    conn.queryFloat32.mockResolvedValueOnce(0.7).mockResolvedValueOnce(0.9);
+    await expect(battery.readControlSoc()).resolves.toBe(85);
+    expect(conn.cache.entries.size).toBe(0);
+    conn.queryFloat32.mockResolvedValueOnce(0.1).mockRejectedValueOnce(new Error('tower unavailable'));
+    await expect(battery.readControlSoc()).rejects.toThrow('tower unavailable');
+  });
+
+  test('configured target crossing releases mid-slot and prevents stale restart', async function() {
+    const { boot, conn, settings } = fixture();
+    settings.target_soc = 73;
+    const { toggle, host } = await boot();
+    conn.queryFloat32.mockResolvedValue(0.72);
+    await toggle(true);
+    jest.advanceTimersByTime(90000);
+    conn.queryFloat32.mockResolvedValue(0.73);
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
+    await host.executeOptimizationStrategy();
+    expect(conn.write).toHaveBeenCalledTimes(6);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+  });
+
+  test('unknown SoC cannot start an override or reset a manual Flow', async function() {
+    const { boot, conn, battery } = fixture();
+    const { toggle, host } = await boot();
+    conn.queryFloat32.mockResolvedValueOnce(null);
+    await toggle(true);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+    expect(conn.write).not.toHaveBeenCalled();
+    await host.executeOptimizationStrategy();
+    await battery.disableBatteryDischarge();
+    conn.queryFloat32.mockResolvedValueOnce(Infinity);
+    await host.executeOptimizationStrategy();
+    expect(conn.write.mock.calls).toEqual([...charge, ...hold]);
+  });
+
+  test('late sample cannot authorize charging', async function() {
+    const { boot, conn } = fixture();
+    const { toggle, host } = await boot();
+    conn.queryFloat32.mockImplementationOnce(async () => {
+      jest.advanceTimersByTime(10001);
+      return 0.1;
+    });
+    await toggle(true);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+    expect(conn.write).not.toHaveBeenCalled();
+  });
+
+  test('SoC expiring during queued control cannot authorize writes', async function() {
+    const { boot, conn } = fixture();
+    const { toggle, host } = await boot();
+    conn.query.mockImplementationOnce(async () => {
+      jest.advanceTimersByTime(10001);
+      return 'Schedule';
+    });
+    await toggle(true);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+    expect(conn.write).not.toHaveBeenCalled();
+  });
+
+  async function transport(delay, status = 0) {
+    const { boot, battery } = fixture();
+    const conn = new Connection('offline', 0, 0);
+    battery.conn = conn;
+    const parser = new Parser();
+    const sent = [];
+    const data = new Map([
+      [strategy.id, [SOCStrategy.SCHEDULE]], [power.id, [66, 240, 0, 0]],
+      [grid.id, [0]], [Identifier.BATTERY_TOWER_1_SOC.id, [63, 0, 0, 0]],
+      [Identifier.BATTERY_STATUS.id, [0, 0, 0, status]],
+    ]);
+    const socket = {
+      end() {},
+      destroy() {},
+      write(bytes, done) {
+        parser.buffer = bytes;
+        const { datagram } = parser.parse();
+        if (datagram.cmd === Command.WRITE) {
+          data.set(datagram.id, datagram.data);
+          sent.push([datagram.id, datagram[datagram.id === power.id ? 'float32' : 'uint8']()]);
+        }
+        done();
+      },
+    };
+    conn.conn = socket;
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 10000));
+    conn.connect = async () => {
+      await wait();
+      conn.conn = socket;
+    };
+    conn._receive = async ({ expect: { id } }) => {
+      if (delay === 'unknown' && sent.length === 1 && id === strategy.id) await wait();
+      if (['queue', 'blocked'].includes(delay) && id === grid.id) conn.query(Identifier.BATTERY_TOWER_2_SOC);
+      if (id === Identifier.BATTERY_TOWER_2_SOC.id) {
+        if (delay === 'blocked') jest.setSystemTime(Date.now() + 10000);
+        else await wait();
+        return new Datagram(Command.RESPONSE, id, [63, 0, 0, 0]);
+      }
+      if (id === Identifier.BATTERY_STATUS.id) {
+        if (delay === 'stop') await new Promise((resolve) => setTimeout(resolve, 500));
+        if (delay === 'status') await wait();
+        if (delay === 'prefix' && sent.length === 1) await wait();
+        if (delay === 'connect') conn.conn = null;
+        if (!['prefix', 'unknown'].includes(delay)) delay = null;
+      }
+      return new Datagram(Command.RESPONSE, id, data.get(id));
+    };
+    const { toggle, host } = await boot();
+    const start = toggle(true);
+    await jest.advanceTimersByTimeAsync(100);
+    const stop = delay === 'stop' ? toggle(false) : null;
+    await jest.advanceTimersByTimeAsync(30000);
+    await Promise.all([start, stop]);
+    await jest.advanceTimersByTimeAsync(30000);
+    expect(conn._requestQueue).toHaveLength(0);
+    return { sent, host, battery };
+  }
+
+  async function checkCancelled(delay) {
+    const { sent, host, battery } = await transport(delay);
+    expect(sent).toEqual([]);
+    expect(host.lastBatteryMode).toBe(delay === 'stop' ? null : 'NORMAL');
+    expect(host.controlledId).toBeNull();
+    expect(battery.getStoreValue('optimizer_override')).toBeUndefined();
+  }
+
+  test('no expired socket write after status wait', async function() {
+    await checkCancelled('status');
+  });
+
+  test('no expired socket write after queue wait', async function() {
+    await checkCancelled('queue');
+  });
+
+  test('queue crossing expiry before timeout callbacks cannot dispatch', async function() {
+    await checkCancelled('blocked');
+  });
+
+  test('socket change after status fails closed without dispatch', async function() {
+    const { sent, host, battery } = await transport('connect');
+    expect(sent).toEqual([]);
+    expect(host.lastBatteryMode).toBeNull();
+    expect(battery.setWarning).toHaveBeenCalled();
+  });
+
+  test('expiry during verification leaves delivery unknown without automatic reset', async function() {
+    const { sent, host, battery } = await transport('unknown');
+    expect(sent).toEqual([[strategy.id, SOCStrategy.EXTERNAL]]);
+    expect(host.lastBatteryMode).toBeNull();
+    expect(battery.getStoreValue('optimizer_override')).toMatchObject({ uncertain: true });
+    expect(battery.setWarning).toHaveBeenCalled();
+    expect(battery.setCapSOCStrategy).not.toHaveBeenCalled();
+  });
+
+  test('unknown delivery blocks later plans until fresh reads confirm defaults', async function() {
+    const { battery, conn, values } = fixture();
+    const control = { owner: 'optimizer', override: true, current: () => true };
+    conn.write.mockImplementationOnce(async (reg, value) => {
+      values.set(reg, value);
+      throw new Error('lost acknowledgement');
+    });
+    await expect(battery.enableGridCharging(control)).rejects.toThrow('unknown');
+    battery.conn = conn;
+    expect(battery.getStoreValue('optimizer_override')).toMatchObject({ uncertain: true });
+    conn.write.mockClear();
+    battery.setWarning.mockClear();
+    normal.forEach(([reg, value]) => conn.cache.entries.set(reg.id, value));
+    await expect(battery.enableGridCharging(control)).rejects.toThrow('not confirmed');
+    expect(conn.cache.entries.size).toBe(0);
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(battery.setWarning).toHaveBeenCalled();
+
+    values.set(strategy, SOCStrategy.SCHEDULE);
+    conn.query.mockRejectedValueOnce(new Error('offline'));
+    await expect(battery.enableDefaultOperatingMode({ ...control, override: false })).rejects.toThrow('offline');
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(battery.getStoreValue('optimizer_override')).toMatchObject({ uncertain: true });
+
+    await expect(battery.enableGridCharging(control)).resolves.toBe(true);
+    expect(conn.write.mock.calls).toEqual(charge);
+    expect(battery.getStoreValue('optimizer_override')).toHaveProperty('expected');
+    expect(battery.unsetWarning).toHaveBeenCalled();
+  });
+
+  test('closed pooled connection is replaced before the next request', async function() {
+    const { battery } = fixture();
+    battery.getStoreValue = (key) => ({ address: 'offline', port: 8899 }[key]);
+    battery.conn = Connection.getPooledConnection('offline', 8899, 5000);
+    battery.conn.close();
+    const fresh = Connection.getPooledConnection('offline', 8899, 5000);
+    fresh.connect = jest.fn();
+    await battery.ensureConnection();
+    expect(battery.conn).toBe(fresh);
+    expect(fresh.connect).toHaveBeenCalledTimes(1);
+    fresh.close();
+  });
+
+  test('OFF during status wait cancels even a fresh socket write', async function() {
+    await checkCancelled('stop');
+  });
+
+  test('fresh socket writes complete', async function() {
+    const { sent } = await transport();
+    expect(sent).toEqual(charge.map(([reg, value]) => [reg.id, Number(value)]));
+  });
+
+  test('expiry after verified prefix restores defaults', async function() {
+    const { sent, host, battery } = await transport('prefix');
+    expect(sent).toEqual([[strategy.id, SOCStrategy.EXTERNAL],
+      ...normal.map(([reg, value]) => [reg.id, Number(value)])]);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+    expect(battery.getStoreValue('optimizer_override')).toBeUndefined();
+  });
+
+  test('expired override never blocks protective INTERNAL', async function() {
+    const { sent } = await transport('status', 1);
+    expect(sent).toEqual([[strategy.id, SOCStrategy.INTERNAL]]);
+  });
+
+  test('failed target handback stays pending until verified', async function() {
+    const { boot, conn } = fixture();
+    const { toggle, host, caps } = await boot();
+    await toggle(true);
+    conn.queryFloat32.mockResolvedValue(0.85);
+    conn.query.mockRejectedValueOnce(new Error('read failed'));
+    await expect(host.executeOptimizationStrategy()).resolves.toBe(false);
+    expect(host.releasePending).toBe(true);
+    expect(caps.optimizer_status).toBe('status.release_pending');
+    expect(host.lastBatteryMode).not.toBe('NORMAL');
+    jest.advanceTimersByTime(90000);
+    await host.updateDeviceData();
+    expect(host.releasePending).toBe(false);
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
   });
 
   test('tile ON reasserts unchanged target after Flow and external changes, OFF releases once', async function() {
@@ -321,6 +609,9 @@ describe('Energy Optimizer tile', function() {
     await toggle(false);
     expect(conn.write.mock.calls).toEqual(charge);
     await toggle(true);
+    expect(conn.write.mock.calls).toEqual(charge);
+    normal.forEach(([reg, value]) => values.set(reg, value));
+    await host.executeOptimizationStrategy();
     conn.write.mockRejectedValueOnce(new Error('timeout'));
     await toggle(false);
     battery.conn = conn;

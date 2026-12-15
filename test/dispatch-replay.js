@@ -164,6 +164,7 @@ function replay(slots, trace, dispatch = current) {
       gridPower: (slot.load - slot.pv) * 1000,
       solarProductionW: slot.pv * 1000,
       lastMode,
+      targetSocPercent: 100,
       currentSocPercent: (100 * energy) / capacity,
       minSocThresholdPercent: (100 * reserve) / capacity,
     }).mode;

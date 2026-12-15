@@ -89,6 +89,7 @@ describe('Integration Tests - Light', () => {
       expect(strategy.dischargeIntervals.length).toBeGreaterThan(0);
 
       const decisionCharge = decideBatteryMode({
+        currentSocPercent: 50,
         now: new Date(indexedData[0].startsAt),
         priceCache: indexedData,
         strategy,
@@ -97,6 +98,7 @@ describe('Integration Tests - Light', () => {
       });
 
       const decisionDischarge = decideBatteryMode({
+        currentSocPercent: 50,
         now: new Date(indexedData[1].startsAt),
         priceCache: indexedData,
         strategy,
@@ -297,14 +299,7 @@ describe('Integration Tests - Light', () => {
         maxSoC: 0.95,
       };
 
-      const decision = decideBatteryMode(
-        emptyStrategy,
-        0,
-        0.50,
-        params,
-        0,
-        2.0,
-      );
+      const decision = decideBatteryMode({ strategy: emptyStrategy, currentSocPercent: 50, ...params });
 
       // With no strategy, should be IDLE
       expect(decision.mode).toBe(BATTERY_MODE.IDLE);
