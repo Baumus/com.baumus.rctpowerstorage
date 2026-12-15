@@ -215,10 +215,10 @@ describe('battery-cost-core', () => {
       expect(result.reason).toBe('Invalid parameters');
     });
 
-    it('should handle negative values', () => {
+    it('should retain signed tariffs in realized profit', () => {
       const result = calculateDischargeProfit(5.0, -0.20, 0.35);
-      expect(result.profit).toBe(0);
-      expect(result.worthIt).toBe(false);
+      expect(result.profit).toBeCloseTo(2.75);
+      expect(result.worthIt).toBe(true);
     });
 
     it('should handle break-even scenario', () => {

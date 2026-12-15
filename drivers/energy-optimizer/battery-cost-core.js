@@ -29,6 +29,7 @@ function calculateBatteryEnergyCost(chargeLog, options = {}) {
   let netSolarKWh = 0;
   let netGridKWh = 0;
   let totalEnergyCost = 0;
+  let unknownCost = false;
 
   for (const entry of chargeLog) {
     if (entry.type === 'charge') {
@@ -39,7 +40,8 @@ function calculateBatteryEnergyCost(chargeLog, options = {}) {
 
       netSolarKWh += solarKWh;
       netGridKWh += gridKWh;
-      totalEnergyCost += (gridKWh * (entry.gridPrice || 0)) + (solarKWh * solarPrice);
+      if (gridKWh > 0 && !Number.isFinite(entry.gridPrice)) unknownCost = true;
+      if (!unknownCost) totalEnergyCost += (gridKWh ? gridKWh * entry.gridPrice : 0) + solarKWh * solarPrice;
     } else if (entry.type === 'discharge') {
       // Discharging: subtract energy proportionally from solar and grid
       const dischargedKWh = Math.abs(entry.totalKWh || 0);
@@ -58,8 +60,9 @@ function calculateBatteryEnergyCost(chargeLog, options = {}) {
         netGridKWh = Math.max(0, netGridKWh - gridDischarged);
 
         // Also subtract cost proportionally
-        const avgCostBeforeDischarge = totalEnergyCost / totalBeforeDischarge;
-        totalEnergyCost = Math.max(0, totalEnergyCost - (dischargedKWh * avgCostBeforeDischarge));
+        const remainingRatio = Math.max(0, 1 - dischargedKWh / totalBeforeDischarge);
+        totalEnergyCost *= remainingRatio;
+        if (remainingRatio === 0) unknownCost = false;
       }
     }
   }
@@ -75,6 +78,9 @@ function calculateBatteryEnergyCost(chargeLog, options = {}) {
     if (logger) logger('  Battery effectively empty (< 0.01 kWh)');
     return null;
   }
+
+  // Proportional discharge retains unpriced energy until depletion.
+  if (unknownCost) return null;
 
   // Calculate weighted average price
   const solarOnlyAvgPrice = netSolarKWh > 0 ? SOLAR_FEED_IN_TARIFF_EUR_PER_KWH : 0;
@@ -211,7 +217,7 @@ function trimChargeLog(chargeLog, maxEntries) {
  * @returns {Object} Profit calculation { profit, profitPercent, worthIt }
  */
 function calculateDischargeProfit(dischargedKWh, avgBatteryCost, currentGridPrice) {
-  if (dischargedKWh <= 0 || avgBatteryCost < 0 || currentGridPrice < 0) {
+  if (dischargedKWh <= 0 || !Number.isFinite(avgBatteryCost) || !Number.isFinite(currentGridPrice)) {
     return {
       profit: 0,
       profitPercent: 0,

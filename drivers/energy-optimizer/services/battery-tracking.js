@@ -8,18 +8,41 @@ const {
   trimChargeLog,
 } = require('../battery-cost-core');
 const { updateSavingsHistoryWithEntry } = require('./savings-history');
-const { getPriceAtTime } = require('../time-scheduling-core');
 const { INTERVAL_MINUTES, MAX_BATTERY_LOG_ENTRIES } = require('../constants');
 
-function getCurrentIntervalPrice(host, timestamp) {
-  return getPriceAtTime(timestamp, host.priceCache, INTERVAL_MINUTES);
+// Only cumulative readings are available. Estimate uniform flow over [start, end),
+// including solar/export deltas. Absolute slots distinguish repeated DST hours.
+function elapsedSlots(previous, now, prices, session) {
+  const start = new Date(previous.timestamp).getTime();
+  const end = now.getTime();
+  if (!Number.isFinite(start) || start >= end) {
+    return [{ timestamp: now, fraction: 1, gridPrice: null }];
+  }
+
+  // Recovery may already have evicted elapsed slots. Never mix price sessions.
+  const prior = previous.session === session ? previous.prices || [] : [];
+  const tariffs = new Map([...prior, ...prices].map((p) => [Date.parse(p.startsAt), p.total]));
+  const duration = INTERVAL_MINUTES * 60000;
+  const slots = [];
+  for (let cursor = start; cursor < end;) {
+    const boundary = Math.floor(cursor / duration) * duration;
+    const until = Math.min(end, boundary + duration);
+    const price = tariffs.get(boundary);
+    slots.push({
+      timestamp: new Date(cursor),
+      fraction: (until - cursor) / (end - start),
+      gridPrice: Number.isFinite(price) ? price : null,
+    });
+    cursor = until;
+  }
+  return slots;
 }
 
 async function trackBatteryCharging(host, batteryPower) {
   try {
-    // Get current price for this interval
     const now = new Date();
-    const currentPrice = getCurrentIntervalPrice(host, now);
+    const prices = Array.isArray(host.priceCache) ? host.priceCache : [];
+    const session = host.priceSession;
 
     // Get cumulative meter readings from solar and grid devices
     const solarDeviceId = typeof host.getSetting === 'function' ? host.getSetting('solar_device_id') : '';
@@ -82,6 +105,18 @@ async function trackBatteryCharging(host, batteryPower) {
       }
     }
 
+    const reading = {
+      solar: solarMeterNow,
+      grid: gridImportedNow,
+      gridImported: gridImportedNow,
+      gridExported: gridExportedNow,
+      battery: batteryMeterNow,
+      batteryDischarged: batteryMeterDischargedNow,
+      timestamp: now,
+      prices,
+      session,
+    };
+
     // Check if battery is considered empty - if so, clear the log
     const minSocThreshold = typeof host.getSetting === 'function' ? (host.getSetting('min_soc_threshold') || 7) : 7;
     if (shouldClearChargeLog(currentSoc, minSocThreshold, host.batteryChargeLog.length)) {
@@ -92,30 +127,14 @@ async function trackBatteryCharging(host, batteryPower) {
       await host.queueStoreValue('battery_charge_log', host.batteryChargeLog, { immediate: true });
 
       // Reset last meter reading to avoid double-counting
-      host.lastMeterReading = {
-        solar: solarMeterNow,
-        grid: gridImportedNow,
-        gridImported: gridImportedNow,
-        gridExported: gridExportedNow,
-        battery: batteryMeterNow,
-        batteryDischarged: batteryMeterDischargedNow,
-        timestamp: now,
-      };
+      host.lastMeterReading = reading;
       return;
     }
 
     // Initialize lastMeterReading on first run to avoid false deltas
     if (!host.lastMeterReading) {
       if (typeof host.log === 'function') host.log('📊 Initializing meter readings (first run or after restart)');
-      host.lastMeterReading = {
-        solar: solarMeterNow,
-        grid: gridImportedNow,
-        gridImported: gridImportedNow,
-        gridExported: gridExportedNow,
-        battery: batteryMeterNow,
-        batteryDischarged: batteryMeterDischargedNow,
-        timestamp: now,
-      };
+      host.lastMeterReading = reading;
       return; // Skip first sample to establish baseline
     }
 
@@ -132,71 +151,42 @@ async function trackBatteryCharging(host, batteryPower) {
 
     // Always advance baseline, even if nothing is logged.
     // This prevents unrelated solar/grid deltas from being attributed to a later battery charge.
-    host.lastMeterReading = {
-      solar: solarMeterNow,
-      grid: gridImportedNow,
-      gridImported: gridImportedNow,
-      gridExported: gridExportedNow,
-      battery: batteryMeterNow,
-      batteryDischarged: batteryMeterDischargedNow,
-      timestamp: now,
-    };
+    host.lastMeterReading = reading;
 
     // If no energy moved since last sample, nothing to log
     if (batteryChargedKWh <= 0.001 && batteryDischargedKWh <= 0.001) {
       return;
     }
 
-    // Handle battery CHARGING - add to log with positive values
-    if (batteryChargedKWh > 0.001) {
-      const chargeEntry = createChargeEntry({
-        chargedKWh: batteryChargedKWh,
-        solarKWh: solarAvailableKWh,
-        gridPrice: currentPrice || 0,
-        soc: currentSoc,
-        timestamp: now,
-      });
-
-      host.batteryChargeLog.push(chargeEntry);
-
-      // Keep log trimmed to avoid unbounded growth
-      if (host.batteryChargeLog.length > MAX_BATTERY_LOG_ENTRIES) {
-        host.batteryChargeLog = trimChargeLog(host.batteryChargeLog, MAX_BATTERY_LOG_ENTRIES);
+    for (const { timestamp, fraction, gridPrice } of elapsedSlots(lastReading, now, prices, session)) {
+      if (batteryChargedKWh > 0.001) {
+        host.batteryChargeLog.push(createChargeEntry({
+          chargedKWh: batteryChargedKWh * fraction,
+          solarKWh: solarAvailableKWh * fraction,
+          gridPrice,
+          soc: currentSoc,
+          timestamp,
+        }));
       }
 
-      await host.queueStoreValue('battery_charge_log', host.batteryChargeLog);
+      if (batteryDischargedKWh > 0.001) {
+        const inventory = calculateBatteryEnergyCost(host.batteryChargeLog);
+        const entry = createDischargeEntry({
+          dischargedKWh: batteryDischargedKWh * fraction,
+          gridPrice,
+          avgBatteryPrice: inventory?.avgPrice ?? null,
+          soc: currentSoc,
+          timestamp,
+        });
+        host.batteryChargeLog.push(entry);
+        host.savingsHistory = updateSavingsHistoryWithEntry(host.savingsHistory, entry);
+      }
     }
 
-    // Handle battery DISCHARGING - add to log with negative values
+    host.batteryChargeLog = trimChargeLog(host.batteryChargeLog, MAX_BATTERY_LOG_ENTRIES);
+    await host.queueStoreValue('battery_charge_log', host.batteryChargeLog);
     if (batteryDischargedKWh > 0.001) {
-      // Calculate average cost of energy currently in battery before discharge
-      const batteryCostBeforeDischarge = calculateBatteryEnergyCost(host.batteryChargeLog);
-      const avgBatteryPrice = batteryCostBeforeDischarge ? batteryCostBeforeDischarge.avgPrice : 0;
-
-      const dischargeEntry = createDischargeEntry({
-        dischargedKWh: batteryDischargedKWh,
-        gridPrice: currentPrice || 0,
-        avgBatteryPrice,
-        soc: currentSoc,
-        timestamp: now,
-      });
-
-      host.batteryChargeLog.push(dischargeEntry);
-      host.savingsHistory = updateSavingsHistoryWithEntry(host.savingsHistory, dischargeEntry);
-
-      // Keep log trimmed to avoid unbounded growth
-      if (host.batteryChargeLog.length > MAX_BATTERY_LOG_ENTRIES) {
-        host.batteryChargeLog = trimChargeLog(host.batteryChargeLog, MAX_BATTERY_LOG_ENTRIES);
-      }
-
-      await host.queueStoreValue('battery_charge_log', host.batteryChargeLog);
       await host.queueStoreValue('savings_history', host.savingsHistory);
-    }
-
-    // Cleanup old entries - keep only last several days
-    if (host.batteryChargeLog.length > MAX_BATTERY_LOG_ENTRIES) {
-      host.batteryChargeLog = host.batteryChargeLog.slice(-MAX_BATTERY_LOG_ENTRIES);
-      await host.queueStoreValue('battery_charge_log', host.batteryChargeLog);
     }
   } catch (error) {
     if (typeof host.error === 'function') host.error('Error tracking battery charging:', error);

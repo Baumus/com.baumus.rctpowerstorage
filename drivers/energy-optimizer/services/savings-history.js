@@ -58,8 +58,7 @@ function getRealizedSavingsForDischarge(entry) {
   }
 
   const dischargedKWh = Math.abs(entry.totalKWh || 0);
-  const avgBatteryPrice = Number(entry.avgBatteryPrice || 0);
-  const gridPrice = Number(entry.gridPrice || 0);
+  const { avgBatteryPrice, gridPrice } = entry;
   const result = calculateDischargeProfit(dischargedKWh, avgBatteryPrice, gridPrice);
   return result.worthIt ? result.profit : 0;
 }
