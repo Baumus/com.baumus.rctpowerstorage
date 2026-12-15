@@ -313,9 +313,9 @@ describe('strategy-execution PV kickstart', () => {
   });
 
   async function checkCleanup(method) {
-    const host = summer();
+    const host = Object.assign(new Optimizer(), summer());
     await executeOptimizationStrategy(host);
-    await Optimizer.prototype[method].call(host);
+    await host[method]();
     expect(jest.getTimerCount()).toBe(0);
     await jest.advanceTimersByTimeAsync(300000);
     expect(host.decisionInputs).not.toHaveBeenCalled();

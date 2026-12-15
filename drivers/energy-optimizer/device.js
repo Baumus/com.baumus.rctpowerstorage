@@ -227,6 +227,12 @@ class EnergyOptimizerDevice extends RCTDevice {
   }
 
   async onInit() {
+    const lifecycle = this.beginLifecycle();
+    this.cancelControl();
+    this.controlledBattery = null;
+    this.releasePending = false;
+    this.reconciling = false;
+    this.cleanup = null;
     this.log('Energy Optimizer Device has been initialized');
 
     // Initialize tracking variables for time-based checks
@@ -238,14 +244,19 @@ class EnergyOptimizerDevice extends RCTDevice {
 
     // Initialize capabilities if missing
     await this.initializeCapabilities();
+    if (this.lifecycle !== lifecycle) return;
 
     this.controlStopped = this.getStoreValue('optimizer_enabled') === false;
     this.controlledId = this.getStoreValue('controlled_battery');
     // Set initial capability values
     await this.setCapabilityValueIfChanged('onoff', !this.controlStopped);
+    if (this.lifecycle !== lifecycle) return;
     await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.initializing'));
+    if (this.lifecycle !== lifecycle) return;
     await this.setCapabilityValueIfChanged('next_charge_start', this.homey.__('status.not_scheduled'));
+    if (this.lifecycle !== lifecycle) return;
     await this.setCapabilityValueIfChanged('estimated_savings', 0);
+    if (this.lifecycle !== lifecycle) return;
 
     // Initialize data structures
     this.productionHistory = this.getStoreValue('production_history') || {};
@@ -287,17 +298,23 @@ class EnergyOptimizerDevice extends RCTDevice {
     // Log current settings for debugging
     this.log('Current settings:', this.sanitizeSettingsForLog(this.getSettings()));
 
-    this.registerCapabilityListener('onoff', this.onCapabilityOnoff.bind(this));
+    this.registerCapabilityListener('onoff', (value) => {
+      if (lifecycle !== this.lifecycle) return false;
+      return this.onCapabilityOnoff(value);
+    });
     // Start optimizer if enabled
     if (this.getCapabilityValue('onoff')) {
       await this.startOptimizer();
+      if (this.lifecycle !== lifecycle) return;
     } else {
       await this.releaseOverride(false);
+      if (this.lifecycle !== lifecycle) return;
       await this.showStopped();
+      if (this.lifecycle !== lifecycle) return;
     }
 
     // Call parent's onInit to start polling (no connection needed)
-    await super.onInit();
+    await super.onInit(lifecycle);
   }
 
   /**
@@ -330,7 +347,8 @@ class EnergyOptimizerDevice extends RCTDevice {
       return true;
     }
     const epoch = this.cancelControl();
-    const persist = () => this.setStoreValue('optimizer_enabled', value);
+    const { lifecycle } = this;
+    const persist = () => lifecycle === this.lifecycle && this.setStoreValue('optimizer_enabled', value);
     this.switchWrite = (this.switchWrite || Promise.resolve()).then(persist, persist);
     if (!value) {
       const handover = {
@@ -412,14 +430,16 @@ class EnergyOptimizerDevice extends RCTDevice {
       this.configUnavailable = false;
       await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.active'));
 
+      if (epoch !== this.controlEpoch) return;
       this.log('✓ Energy Optimizer started successfully');
       this.log('  Polling is handled by RCTDevice.startPolling()');
     } catch (error) {
       if (epoch !== this.controlEpoch) return;
       this.error('Error starting optimizer:', error);
       if (!this.currentStrategy && !this.releasePending) await this.releaseOverride(true);
+      if (epoch !== this.controlEpoch) return;
       await this.setCapabilityValueIfChanged('optimizer_status', `${this.homey.__('status.error')}: ${error.message}`);
-      await this.setUnavailable(error.message);
+      if (epoch === this.controlEpoch) await this.setUnavailable(error.message);
     } finally {
       if (epoch === this.controlEpoch) this.startingControl = false;
     }
@@ -478,6 +498,7 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.configUnavailable = false;
     this.controlStopped = true;
     this.startingControl = false;
+    this._updateDeviceDataRunning = false;
     this.lastOptimizationSlot = null;
     this.priceSession = null;
     this.pendingSettings = null;
@@ -523,16 +544,21 @@ class EnergyOptimizerDevice extends RCTDevice {
       if (!battery || battery.deleted || battery.getData().id !== this.controlledId) {
         throw new Error(this.homey.__('error.battery_not_found'));
       }
-      await modeControl.release(battery, this.getData().id, () => writable && epoch === this.controlEpoch);
+      const { lifecycle } = this;
+      await modeControl.release(battery, this.getData().id, () => writable && epoch === this.controlEpoch,
+        () => lifecycle === this.lifecycle);
       if (epoch !== this.controlEpoch) return;
       if (!this.isDeleting) {
         await this.unsetStoreValue('controlled_battery');
+        if (epoch !== this.controlEpoch) return;
         await this.unsetWarning();
       }
+      if (epoch !== this.controlEpoch) return;
       this.controlledId = null;
       this.controlledBattery = null;
       this.releasePending = false;
     } catch (error) {
+      if (epoch !== this.controlEpoch) return;
       this.releasePending = true;
       this.error('Inverter release not confirmed', error);
       if (!this.isDeleting) {
@@ -561,7 +587,9 @@ class EnergyOptimizerDevice extends RCTDevice {
 
   async stopOptimizer(writable = !this.controlStopped) {
     if (!this.controlStopped) this.cancelControl();
+    const { lifecycle } = this;
     await this.releaseOverride(writable);
+    if (lifecycle !== this.lifecycle) return;
     if (!this.isDeleting && this.controlStopped) {
       await this.showStopped();
       await this.setCapabilityValueIfChanged('next_charge_start', this.homey.__('status.not_scheduled'));
@@ -570,25 +598,24 @@ class EnergyOptimizerDevice extends RCTDevice {
     await this.flushStoreWrites();
   }
 
-  async onUninit() {
-    this.deleted = true;
-    strategyExecutionService.cancelKickstart(this);
-    await super.onUninit?.();
+  // Deletion can hand back a confirmed override once. Destruction alone
+  // is not permission to issue a fresh inverter command.
+  teardownOptimizer(deleting) {
+    if (this.cleanup) return this.cleanup;
+    this.teardown();
+    this.isDeleting = deleting;
+    const writable = !this.controlStopped;
+    this.cancelControl();
+    this.cleanup = deleting ? this.stopOptimizer(writable) : this.flushStoreWrites();
+    return this.cleanup;
   }
 
-  /**
-   * onDeleted is called when the device is deleted
-   */
-  async onDeleted() {
-    this.log('Energy Optimizer has been deleted');
-    this.isDeleting = true;
-    this.deleted = true;
+  async onUninit() {
+    await this.teardownOptimizer(false);
+  }
 
-    try {
-      await (this.handover && this.handover.epoch === this.controlEpoch ? this.handover.done : this.stopOptimizer());
-    } finally {
-      await super.onDeleted();
-    }
+  async onDeleted() {
+    await this.teardownOptimizer(true);
   }
 
   /**
@@ -672,7 +699,7 @@ class EnergyOptimizerDevice extends RCTDevice {
     } catch (error) {
       this.error('Error in updateDeviceData:', error);
     } finally {
-      this._updateDeviceDataRunning = false;
+      if (epoch === this.controlEpoch) this._updateDeviceDataRunning = false;
     }
   }
 

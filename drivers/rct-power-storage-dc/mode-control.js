@@ -11,7 +11,14 @@ const registers = [
 
 // One queue per battery, including Flow actions and different optimizer instances.
 function enqueue(device, operation) {
-  const result = (device.modeQueue || Promise.resolve()).then(operation);
+  const { lifecycle, conn } = device;
+  const socket = conn?.conn;
+  const active = () => !device.deleted && lifecycle === device.lifecycle
+    && (!conn || (device.conn === conn && (!socket || (conn.conn === socket && !socket.destroyed))));
+  const result = (device.modeQueue || Promise.resolve()).then(() => {
+    if (!active()) throw new Error('Mode request cancelled');
+    return operation(active);
+  });
   device.modeQueue = result.catch(() => {});
   return result;
 }
@@ -57,17 +64,29 @@ async function warn(device, error) {
 
 // writeMode polls signal.aborted immediately before dispatch. A scheduled
 // timeout alone can run too late behind queued microtasks.
+function ordinaryGuard(current) {
+  return {
+    current,
+    before: current,
+    signal: {
+      get aborted() {
+        return !current();
+      },
+    },
+  };
+}
+
 async function writeMode(device, values, guard) {
   if (guard && !await guard.before()) return false;
   const steps = registers.map((identifier, i) => ({ identifier, value: values[i] }));
   const result = await device.conn.writeMode(steps, { signal: guard?.signal });
   const { outcome, verified, error } = result;
   if (outcome === 'verified' && verified === steps.length) {
-    if (guard) guard.confirm(values);
+    guard?.confirm?.(values);
     return !guard || guard.current();
   }
   // Only a clean stop before dispatch can confer ownership of a prefix.
-  if (guard && !error && ((outcome === 'cancelled' && verified === 0)
+  if (guard?.confirm && !error && ((outcome === 'cancelled' && verified === 0)
     || (outcome === 'partial' && verified > 0 && verified < steps.length))) {
     guard.confirm(values.slice(0, verified));
     return false;
@@ -78,23 +97,22 @@ async function writeMode(device, values, guard) {
 }
 
 function apply(device, operation, control) {
-  return enqueue(device, async () => {
+  return enqueue(device, async (active) => {
     if (!control) {
       // Manual intent revokes ownership even when it requests identical values.
       await clear(device);
-      return operation();
+      if (!active()) throw new Error('Flow cancelled');
+      const result = await operation(ordinaryGuard(active));
+      if (!active()) throw new Error('Flow result unknown');
+      return result;
     }
     const { owner, override } = control;
     let cancelled = false;
     const current = () => {
-      if (!control.current()) cancelled = true;
+      if (!active() || !control.current()) cancelled = true;
       return !cancelled;
     };
-    const signal = {
-      get aborted() {
-        return !current();
-      },
-    };
+    const { signal } = ordinaryGuard(current);
     if (!current()) return false;
     let expected;
     let started = false;
@@ -132,13 +150,14 @@ function apply(device, operation, control) {
         });
       }
       if (values.length < registers.length) cancelled = true;
-      else control.onVerified?.();
+      else if (current()) control.onVerified?.();
     };
     try {
       await operation({
         before, confirm, current, signal,
       });
       if (!started) return false;
+      if (!active()) throw new Error('Mode result unknown');
       if (!wrote) {
         if (previous) await device.setStoreValue(KEY, previous);
         else await device.unsetStoreValue(KEY);
@@ -167,8 +186,9 @@ function apply(device, operation, control) {
   });
 }
 
-function release(device, owner, allowWrite) {
-  return enqueue(device, async () => {
+function release(device, owner, allowWrite, alive = () => true) {
+  return enqueue(device, async (active) => {
+    const current = () => active() && allowWrite();
     const record = device.getStoreValue(KEY);
     if (!record || record.owner !== owner) return;
     try {
@@ -178,13 +198,17 @@ function release(device, owner, allowWrite) {
           await device.setStoreValue(KEY, { owner, uncertain: true });
           throw new Error('Inverter settings changed; check manually');
         }
-        if (!allowWrite() || record.uncertain) {
+        if (!current() || record.uncertain) {
           throw new Error('Inverter override not confirmed; check manually');
         }
         await device.setStoreValue(KEY, { owner, uncertain: true });
-        if (!allowWrite()) throw new Error('Release cancelled');
-        await device.writeDefaultMode();
+        if (!current()) throw new Error('Release cancelled');
+        // Once started, finish a handback across ON/OFF toggles, not teardown.
+        const live = () => active() && alive();
+        await device.writeDefaultMode(ordinaryGuard(live));
+        if (!live()) throw new Error('Release interrupted');
       }
+      if (!active()) throw new Error('Release cancelled');
       await clear(device);
     } catch (error) {
       await warn(device, error);
