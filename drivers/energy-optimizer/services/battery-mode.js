@@ -37,12 +37,19 @@ async function applyBatteryMode(host, batteryDevice, decision, control) {
 
       if (typeof batteryDevice.enableDefaultOperatingMode === 'function') {
         if (!await batteryDevice.enableDefaultOperatingMode(control)) return false;
+        if (decision.onKickstartConfirmed && !control.current()) return false;
+        const confirmedKickstart = decision.onKickstartConfirmed?.();
         decision.slot?.verified();
         host.log('   ✓ enableDefaultOperatingMode() completed successfully');
-        await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__('status.battery_use_enabled'));
-
-        if (lastMode !== mode) {
-          await host.logBatteryModeChange(mode, priceInfo);
+        try {
+          await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__('status.battery_use_enabled'));
+          if (decision.kickstartSuperseded?.()) return false;
+          if (lastMode !== mode) await host.logBatteryModeChange(mode, priceInfo);
+        } catch (error) {
+          // A reporting failure must not invalidate the plan and cancel its reassessment.
+          if (!confirmedKickstart) throw error;
+          host.error('PV kickstart reporting failed', error);
+          if (decision.kickstartSuperseded()) return false;
         }
       } else {
         throw new Error('Battery device does not have enableDefaultOperatingMode method');

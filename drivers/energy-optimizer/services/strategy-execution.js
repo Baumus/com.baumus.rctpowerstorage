@@ -19,7 +19,6 @@ const {
 
 const PV_START_THRESHOLD_W = 50;
 const PV_KICKSTART_DURATION_MS = 5 * 60 * 1000; // 5 minutes
-const PV_KICKSTART_WINDOW_START_MIN = 4 * 60; // 04:00 Europe/Berlin
 const PV_KICKSTART_WINDOW_END_MIN = 11 * 60 + 30; // 11:30 Europe/Berlin
 const PV_KICKSTART_RECOVERY_WINDOW_END_MIN = 14 * 60; // 14:00 Europe/Berlin
 const PV_KICKSTART_RETRY_COOLDOWN_MS = 20 * 60 * 1000; // 20 minutes
@@ -56,23 +55,58 @@ function getBerlinMinutesSinceMidnight(date) {
   return hour * 60 + minute;
 }
 
-function shouldKickstartPv(host, now, solarProductionW) {
+function cancelKickstart(host) {
+  if (!host.pvKickstart) return;
+  host.homey.clearTimeout(host.pvKickstart.timer);
+  host.pvKickstart = null;
+}
+
+function scheduleKickstart(host, epoch, slot) {
+  const attempt = {};
+  host.pvKickstart = attempt;
+  attempt.timer = host.homey.setTimeout(async () => {
+    attempt.expired = true;
+    const current = () => host.pvKickstart === attempt && host.controlEpoch === epoch
+      && !host.controlStopped && !host.deleted && host.getCapabilityValue('onoff')
+      && slotStart(Date.now()) === slot && !host.ownerRelease && !host.releasePending;
+    try {
+      if (!current()) return;
+      // Use the plan at expiry, never the mode that preceded NORMAL.
+      const plan = host.currentStrategy;
+      const inputs = await host.decisionInputs();
+      if (!current() || host.currentStrategy !== plan) return;
+      if (!inputs || !inputs.current() || !plan || plan.invalid) {
+        await host.invalidPlan(epoch);
+        return;
+      }
+      await host.executeOptimizationStrategy(slot, inputs, attempt);
+    } catch (error) {
+      host.error('PV kickstart reassessment failed', error);
+    } finally {
+      if (host.pvKickstart === attempt) host.pvKickstart = null;
+    }
+  }, PV_KICKSTART_DURATION_MS);
+  return attempt;
+}
+
+function shouldKickstartPv(host, now, solarProductionW, sunriseMinutes) {
   const minutes = getBerlinMinutesSinceMidnight(now);
   if (!Number.isFinite(minutes)) return false;
 
-  const inMorningWindow = minutes >= PV_KICKSTART_WINDOW_START_MIN && minutes <= PV_KICKSTART_WINDOW_END_MIN;
+  const inMorningWindow = Number.isFinite(sunriseMinutes) && minutes >= sunriseMinutes
+    && minutes <= PV_KICKSTART_WINDOW_END_MIN;
   const inRecoveryWindow = minutes > PV_KICKSTART_WINDOW_END_MIN && minutes <= PV_KICKSTART_RECOVERY_WINDOW_END_MIN;
   if (!inMorningWindow && !inRecoveryWindow) return false;
 
-  const solarW = (typeof solarProductionW === 'number' && Number.isFinite(solarProductionW)) ? solarProductionW : 0;
-  if (solarW > PV_START_THRESHOLD_W) return false;
+  if (!Number.isFinite(solarProductionW) || solarProductionW < 0) return false;
 
   const todayKey = getBerlinDateKey(now);
   if (host?.pvKickstartPeakDateKey !== todayKey) {
     host.pvKickstartPeakDateKey = todayKey;
     host.pvKickstartPeakWToday = 0;
   }
-  host.pvKickstartPeakWToday = Math.max(host?.pvKickstartPeakWToday || 0, solarW);
+  host.pvKickstartPeakWToday = Math.max(host?.pvKickstartPeakWToday || 0, solarProductionW);
+  if (solarProductionW > PV_START_THRESHOLD_W) return false;
 
   if (host?.pvKickstartAttemptDateKey !== todayKey) {
     host.pvKickstartAttemptDateKey = todayKey;
@@ -80,14 +114,8 @@ function shouldKickstartPv(host, now, solarProductionW) {
     host.pvKickstartLastTriggerMs = null;
   }
 
-  const activeUntil = (host && Number.isFinite(host.pvKickstartUntilMs)) ? host.pvKickstartUntilMs : null;
   const attemptsToday = Number.isFinite(host?.pvKickstartAttemptsToday) ? host.pvKickstartAttemptsToday : 0;
   const lastTriggerMs = Number.isFinite(host?.pvKickstartLastTriggerMs) ? host.pvKickstartLastTriggerMs : null;
-
-  // If kickstart is currently active, keep it active until it expires.
-  if (Number.isFinite(activeUntil) && now.getTime() < activeUntil) {
-    return true;
-  }
 
   if (attemptsToday >= PV_KICKSTART_MAX_ATTEMPTS_PER_DAY) return false;
 
@@ -229,10 +257,13 @@ async function checkActiveSoc(host, epoch) {
   return true;
 }
 
-async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart(Date.now()), inputs) {
+async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart(Date.now()), inputs, attempt) {
+  const initialPlan = host.currentStrategy;
   const current = () => host.controlEpoch === epoch && !host.controlStopped && !host.deleted
-    && slotStart(Date.now()) === dispatchSlot;
+    && slotStart(Date.now()) === dispatchSlot
+    && (!attempt || (host.pvKickstart === attempt && host.currentStrategy === initialPlan));
   if (!current()) return false;
+  if (!attempt) cancelKickstart(host);
   const precedingRelease = host.ownerRelease;
   host.log('\n🔄 === EXECUTING OPTIMIZATION STRATEGY ===');
   let now = new Date();
@@ -350,25 +381,21 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
 
   // PV kickstart:
   // Some inverter setups won't start PV generation while in CONSTANT.
-  // If PV is still <= 50W in the morning window and we'd be in CONSTANT,
-  // force NORMAL once per day for a short duration to let PV ramp up.
-  if (decision.mode === BATTERY_MODE.CONSTANT && shouldKickstartPv(host, now, solarProductionW)) {
-    const todayKey = getBerlinDateKey(now);
+  // Observe high PV even outside CONSTANT so a later drop can justify recovery.
+  const eligible = shouldKickstartPv(host, now, solarProductionW, sunrisePriority.sunriseMinutes);
+  const kickstart = !attempt && decision.mode === BATTERY_MODE.CONSTANT && eligible;
+  if (kickstart) {
     const minutes = getBerlinMinutesSinceMidnight(now);
     const phaseLabel = Number.isFinite(minutes) && minutes > PV_KICKSTART_WINDOW_END_MIN
       ? 'recovery window'
       : 'morning window';
 
-    host.pvKickstartAttemptDateKey = todayKey;
-    host.pvKickstartAttemptsToday = (Number.isFinite(host.pvKickstartAttemptsToday) ? host.pvKickstartAttemptsToday : 0) + 1;
-    host.pvKickstartLastTriggerMs = now.getTime();
-    host.pvKickstartUntilMs = now.getTime() + PV_KICKSTART_DURATION_MS;
     decision = {
       ...decision,
       mode: BATTERY_MODE.NORMAL,
-      reason: `PV kickstart (PV <= ${PV_START_THRESHOLD_W} W, ${phaseLabel}, attempt ${host.pvKickstartAttemptsToday}/${PV_KICKSTART_MAX_ATTEMPTS_PER_DAY}) → NORMAL for ${Math.round(PV_KICKSTART_DURATION_MS / 60000)} min`,
+      reason: `PV kickstart (PV <= ${PV_START_THRESHOLD_W} W, ${phaseLabel}, `
+        + `attempt ${host.pvKickstartAttemptsToday + 1}/${PV_KICKSTART_MAX_ATTEMPTS_PER_DAY}) → NORMAL for ${Math.round(PV_KICKSTART_DURATION_MS / 60000)} min`,
     };
-    host.log(`   PV kickstart active until ${new Date(host.pvKickstartUntilMs).toLocaleString('de-DE', { timeZone: 'Europe/Berlin' })}`);
   }
 
   host.log(`Decision: ${decision.mode} (interval ${decision.intervalIndex})`);
@@ -396,6 +423,14 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
     ...decision, socExpires: expires, dispatchSlot, inputs,
   };
 
+  const recordMode = () => {
+    host.lastBatteryMode = decision.mode;
+    if (typeof host.updateLiveEnergyState === 'function') {
+      host.updateLiveEnergyState({ decisionMode: decision.mode });
+    }
+  };
+  let confirmed;
+  const superseded = () => confirmed && (host.pvKickstart !== confirmed || confirmed.expired || !current());
   // Execute the decided mode
   try {
     // Older unquantified strategies retain their existing mode-only contract.
@@ -429,24 +464,33 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
       if (decision.slot) decision.slot.waitingForOwner = false;
     }
     if (!current()) return false;
+    if (kickstart) {
+      // The physical change starts the deadline, not the subsequent Homey report.
+      decision.kickstartSuperseded = superseded;
+      decision.onKickstartConfirmed = () => {
+        if (confirmed || !current() || host.currentStrategy !== plan || plan.invalid) return false;
+        host.pvKickstartAttemptsToday = (host.pvKickstartAttemptsToday || 0) + 1;
+        host.pvKickstartLastTriggerMs = Date.now();
+        confirmed = scheduleKickstart(host, epoch, dispatchSlot);
+        recordMode();
+        return true;
+      };
+    }
     const applied = await host.applyBatteryMode(batteryDevice, decision, epoch);
-    if (!current()) return false;
+    if (!current() || superseded()) return false;
     if (applied === false) {
       if (decision.slot && host.delivery === decision.slot) return handback(host, epoch, 'Interrupted slot');
       if (Date.now() >= expires) return handback(host, epoch, 'Expired SoC');
       return false;
     }
 
-    // Store current mode for next comparison
-    host.lastBatteryMode = decision.mode;
-    if (typeof host.updateLiveEnergyState === 'function') {
-      host.updateLiveEnergyState({ decisionMode: decision.mode });
-    }
+    if (!kickstart) recordMode();
 
     // Update battery status in current strategy (energy cost may have changed)
     await host.updateBatteryStatus(batteryDevice);
     return current();
   } catch (error) {
+    if (superseded()) throw error;
     // A reporting failure after verified dispatch must not disarm the deadline.
     if (decision.slot && host.delivery === decision.slot
       && (!decision.slot.running || !decision.slot.charge || error.code === 'BATTERY_NOT_NORMAL')) delivery.stop(host);
@@ -465,6 +509,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
 }
 
 module.exports = {
+  cancelKickstart,
   checkActiveSoc,
   sampleSoc,
   executeOptimizationStrategy,
