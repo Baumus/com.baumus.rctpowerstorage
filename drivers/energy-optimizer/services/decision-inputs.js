@@ -17,10 +17,14 @@ async function readDecisionInputs(host) {
     await device.ensureConnection({ throwOnError: true });
     const { conn } = device;
     sources.push({ device, conn, socket: conn.conn });
-    return async (register, count = false) => {
-      if (!current()) throw new Error('Decision source changed');
-      conn.cache.entries.delete(register.id);
-      const value = await (count ? conn.query(register) : conn.queryFloat32(register));
+    return async (register) => {
+      // Pinned Connection: evict only after older FIFO jobs have cached their replies.
+      // _queryNow decodes register.type without queuing again or using status mode.
+      const value = await conn._enqueueRequest(() => {
+        if (!current()) throw new Error('Decision source changed');
+        conn.cache.entries.delete(register.id);
+        return conn._queryNow(register);
+      });
       if (!Number.isFinite(value) || !current()) throw new Error('Missing or expired telemetry');
       return value;
     };
@@ -28,7 +32,7 @@ async function readDecisionInputs(host) {
 
   async function sample() {
     const read = await source('rct-power-storage-dc', 'battery_device_id');
-    const count = await read(Identifier.BATTERY_SYSTEM_TOWER_COUNT, true);
+    const count = await read(Identifier.BATTERY_SYSTEM_TOWER_COUNT);
     if (count !== 1 && count !== 2) throw new Error('Unknown battery topology');
     let capacity = 0;
     let stored = 0;

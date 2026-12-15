@@ -2,6 +2,8 @@
 
 'use strict';
 
+const readInputs = require('../drivers/energy-optimizer/services/decision-inputs');
+
 jest.mock('homey', () => ({
   Device: class {
 
@@ -160,6 +162,8 @@ describe('Energy Optimizer tile', function() {
     const { host, toggle } = await boot();
     delete host.fetchPricesFromTibber;
     delete host.decisionInputs;
+    conn._enqueueRequest = (job) => job();
+    conn._queryNow = (id) => (id.type === 'float32' ? conn.queryFloat32(id) : conn.query(id));
     const start = Date.now();
     const today = Array.from({ length: 192 }, (_, i) => ({
       startsAt: new Date(start + i * 900000).toISOString(),
@@ -1057,6 +1061,49 @@ describe('Energy Optimizer tile', function() {
     await toggle(true);
     expect(host.lastBatteryMode).toBe('NORMAL');
     expect(conn.write).not.toHaveBeenCalled();
+  });
+
+  test('R-003: snapshot reads again after a pre-snapshot poll repopulates the FIFO cache', async function() {
+    const conn = new Connection('offline', 0, 60000);
+    const count = Identifier.BATTERY_SYSTEM_TOWER_COUNT;
+    const parser = new Parser();
+    const reads = [];
+    conn.conn = {
+      write(bytes, done) {
+        parser.buffer = bytes;
+        const { datagram } = parser.parse();
+        reads.push([datagram.cmd, datagram.id]);
+        done();
+      },
+    };
+    const values = new Map([
+      [count.id, [2]],
+      [Identifier.BATTERY_TOWER_1_CAPACITY_AH.id, [66, 72, 0, 0]],
+      [Identifier.BATTERY_TOWER_2_CAPACITY_AH.id, [66, 72, 0, 0]],
+      [Identifier.BATTERY_TOWER_1_VOLTAGE.id, [67, 72, 0, 0]],
+      [Identifier.BATTERY_TOWER_2_VOLTAGE.id, [67, 72, 0, 0]],
+      [Identifier.BATTERY_TOWER_1_SOC.id, [62, 128, 0, 0]],
+      [Identifier.BATTERY_TOWER_2_SOC.id, [63, 64, 0, 0]],
+    ]);
+    let release;
+    conn._receive = jest.fn(async ({ expect: { id } }) => new Datagram(Command.RESPONSE, id, values.get(id)))
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        release = () => resolve(new Datagram(Command.RESPONSE, count.id, [1]));
+      }));
+    const battery = { conn, ensureConnection: jest.fn(), setControlTowers: jest.fn() };
+    const poll = conn.query(count);
+    await jest.advanceTimersByTimeAsync(100);
+    expect(reads).toEqual([[Command.READ, count.id]]);
+    const snapshot = readInputs({ getSetting: jest.fn(), getDeviceById: () => battery, error: jest.fn() });
+    await jest.advanceTimersByTimeAsync(100);
+    expect(conn._requestQueue).toHaveLength(1);
+    release();
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(await poll).toBe(1);
+    const inputs = await snapshot;
+    expect(reads.filter(([, id]) => id === count.id)).toEqual([[Command.READ, count.id], [Command.READ, count.id]]);
+    expect(inputs).toMatchObject({ capacity: 20, soc: 50 });
+    expect(battery.setControlTowers).toHaveBeenCalledWith([10, 10]);
   });
 
   async function transport(delay, status = 0) {
