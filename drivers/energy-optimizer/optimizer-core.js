@@ -250,7 +250,7 @@ function forecastHouseSignalsPerInterval(intervals, history, intervalHours = 0.2
  * @param {Array} indexedData - Price intervals with index and intervalOfDay
  * @param {Object} params - Battery and optimization parameters
  * @param {Object} history - Historical consumption/production data
- * @param {Object} options - Optional settings (lpSolver, logger)
+ * @param {Object} options - Optional settings (lpSolver, logger, matchInitialEnergy)
  * @returns {Object|null} LP strategy or null if solver unavailable/failed
  */
 function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
@@ -532,6 +532,13 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     variables[d0Var][eEqMin] = 1 / etaDischarge;
   }
 
+  // Explicit comparison only; ordinary planning has no buy-back obligation.
+  const terminal = `s_${num - 1}`;
+  if (options.matchInitialEnergy === true) {
+    constraints.terminal = { equal: currentEnergyKWh };
+    variables[terminal].terminal = 1;
+  }
+
   // 5) Solve LP
   let result;
   try {
@@ -656,7 +663,12 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
 
   const optimizedVariableCost = objectiveValue;
   const optimizedTotalCost = baselineCost + optimizedVariableCost;
-  const savings = Math.max(0, baselineCost - optimizedTotalCost);
+  // The solver omits zero-valued variables. Inventory drawdown is not savings.
+  const terminalEnergyKWh = result[terminal] ?? 0;
+  const equalInventory = Math.abs(terminalEnergyKWh - currentEnergyKWh) <= 1e-6;
+  const importReductionEur = baselineCost - optimizedTotalCost;
+  const equalInventorySavings = equalInventory ? importReductionEur : null;
+  const savings = Math.max(0, equalInventorySavings ?? 0);
 
   const totalChargeCostEur = totalGridChargeCostEur + totalSolarChargeCostEur;
   const avgChargePriceEurPerKWh = totalChargeKWh > 0 ? (totalChargeCostEur / totalChargeKWh) : 0;
@@ -689,6 +701,11 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     economics: {
       baselineCost,
       optimizedCost: optimizedTotalCost,
+      initialEnergyKWh: currentEnergyKWh,
+      terminalEnergyKWh,
+      equalInventory,
+      importReductionEur,
+      equalInventorySavings,
       savings,
     },
     savings,

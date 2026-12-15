@@ -5,7 +5,7 @@
 const solver = require('../lib/javascript-lp-solver/src/main');
 const { optimizeStrategyWithLp } = require('../drivers/energy-optimizer/optimizer-core');
 
-function plan(prices, load, inventory, pv = [], margin = 0, targetSoc = 0.9) {
+function plan(prices, load, inventory, pv = [], margin = 0, targetSoc = 0.9, options = { matchInitialEnergy: true }) {
   const params = {
     batteryCapacity: 10,
     currentSoc: 0.296,
@@ -17,38 +17,43 @@ function plan(prices, load, inventory, pv = [], margin = 0, targetSoc = 0.9) {
     batteryCostEurPerKWh: inventory,
     minProfitEurPerKWh: margin,
   };
-  const lpSolver = {
-    Solve(model) {
-      // Only this fixture requires replacing all withdrawals by horizon end.
-      const last = `s_${prices.length - 1}`;
-      model.constraints.terminal = { equal: 2.96 };
-      model.variables[last].terminal = 1;
-      const result = solver.Solve(model);
-      expect(result.feasible).toBe(true);
-      expect(result[last]).toBeCloseTo(2.96, 6);
-      return result;
-    },
-  };
   return optimizeStrategyWithLp(prices.map((total, index) => ({
     total, index, intervalOfDay: index,
   })), params, {
     houseLoadHistory: load.map((watts) => [watts]),
     productionHistory: pv.map((watts) => [watts]),
     batteryHistory: {},
-  }, { lpSolver });
+  }, { lpSolver: solver, ...options });
 }
 
 test('replace existing stock at 15 ct after avoiding 28 ct regardless of ledger price', function() {
   const cheap = plan([0.28, 0.15], [4000, 0], 0.10);
   const expensive = plan([0.28, 0.15], [4000, 0], 0.30);
   expect(expensive).toEqual(cheap);
+  expect(cheap.economics.terminalEnergyKWh).toBeCloseTo(2.96, 6);
+  expect(cheap.economics.equalInventory).toBe(true);
+  expect(cheap.economics.equalInventorySavings).toBeCloseTo(0.108048, 6);
   expect(cheap.dischargeIntervals).toMatchObject([{ index: 0, demandKWh: expect.closeTo(0.9216, 6) }]);
   expect(cheap.chargeIntervals).toMatchObject([{ index: 1, plannedGridEnergyKWh: 1 }]);
   expect(cheap.economics.optimizedCost).toBeCloseTo(0.0784 * 0.28 + 0.15, 6);
 });
 
+test('normal horizon avoids import without buying back depleted inventory', function() {
+  const cheap = plan([0.28, 0.15], [4000, 0], 0.10, [], 0, 0.9, {});
+  const expensive = plan([0.28, 0.15], [4000, 0], 0.30, [], 0, 0.9, {});
+  expect(expensive).toEqual(cheap);
+  expect(cheap.chargeIntervals).toEqual([]);
+  expect(cheap.economics.optimizedCost).toBeCloseTo(0.0784 * 0.28, 6);
+  expect(cheap.economics.terminalEnergyKWh).toBeCloseTo(2, 6);
+  expect(cheap.economics.equalInventory).toBe(false);
+  expect(cheap.economics.importReductionEur).toBeCloseTo(0.258048, 6);
+  expect(cheap.savings).toBe(0);
+  expect(cheap.economics.equalInventorySavings).toBeNull();
+});
+
 test('reserve limited inventory for 40 ct instead of 28 ct before replacement', function() {
   const result = plan([0.28, 0.40, 0.15], [4000, 4000, 0], 0.30, [], 0, 0.296);
+  expect(result.economics.terminalEnergyKWh).toBeCloseTo(2.96, 6);
   expect(result.dischargeIntervals).toMatchObject([{ index: 1, demandKWh: expect.closeTo(0.9216, 6) }]);
   expect(result.chargeIntervals).toMatchObject([{ index: 2, plannedGridEnergyKWh: 1 }]);
   expect(result.economics.optimizedCost).toBeCloseTo(0.28 + 0.0784 * 0.40 + 0.15, 6);

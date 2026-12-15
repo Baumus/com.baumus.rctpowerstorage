@@ -49,6 +49,7 @@ test('clairvoyant relaxation buys one kWh to cover 0.81 kWh and prices PV opport
   const cheap = { load: 0, pv: 0, total: 0.1 };
   expect(perfectBound([cheap, peak])).toBeCloseTo(0.1, 6);
   expect(perfectBound([{ ...cheap, pv: 2 }, peak])).toBeCloseTo(-0.07, 6);
+  expect(perfectBound([{ ...cheap, pv: 2 }, peak], 0)).toBeCloseTo(0, 6);
   expect(perfectBound([peak, cheap])).toBeCloseTo(0.405, 6);
 });
 
@@ -99,13 +100,18 @@ test('35 reproducible days: fixed reference, balanced terminal storage and lower
   expect(parts.budget + parts.immediateNormal).toBeCloseTo(delta, 10);
   expect(report()).toEqual(rows);
   rows.forEach(({
-    day: dayNumber, normal, frozen, auditReconstruction, candidate, bound, changedModes, vsFrozen, vsAuditReconstruction,
+    day: dayNumber, normal, frozen, auditReconstruction, candidate, bound, importComparison, changedModes, vsFrozen, vsAuditReconstruction,
   }) => {
     [normal, frozen, auditReconstruction, candidate].forEach((run) => {
       expect(run.soc).toBeCloseTo(0.2, 8);
       expect(run.bill).toBeCloseTo(run.cost - run.revenue, 8);
       expect(run.bill).toBeGreaterThanOrEqual(bound - 1e-6);
+      expect(run.cost).toBeGreaterThanOrEqual(importComparison.bound - 1e-6);
     });
+    expect(importComparison.vsNormal).toBeCloseTo(candidate.cost - normal.cost, 8);
+    expect(importComparison.vsFrozen).toBeCloseTo(0, 8);
+    expect(importComparison.vsAuditReconstruction).toBeCloseTo(0, 8);
+    expect(importComparison.gap).toBeCloseTo(candidate.cost - importComparison.bound, 8);
     expect(auditReconstruction.actions).toBe(frozen.actions);
     expect(vsAuditReconstruction).toBeCloseTo(0, 8);
     // Import-only dispatch shifts four holds/normal slots on these cloud days.
