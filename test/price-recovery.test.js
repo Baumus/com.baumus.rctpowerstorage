@@ -97,4 +97,51 @@ describe('Offline price recovery (#11)', function() {
     expect(run.claimSlot(start, Date.now())).toBe(true);
     expect(run.claimSlot(start, Date.now())).toBe(false);
   });
+
+  test('duplicate finish cannot take over a new request; success resets backoff', function() {
+    const run = clock();
+    const first = run.begin(Date.now());
+    run.finish(first, [], Date.now());
+    jest.advanceTimersByTime(60000);
+    const second = run.begin(Date.now());
+    const today = prices(first.start, 37);
+    expect(run.finish(first, today, Date.now())).toBe(false);
+    expect(run.begin(Date.now())).toBeNull();
+    expect(run.finish(second, today, Date.now())).toBe(true);
+    expect(run.inspect(Date.now()).retryAt).toBe(0);
+    jest.advanceTimersByTime(14 * 60000);
+    run.finish(run.begin(Date.now()), [], Date.now());
+    expect(run.inspect(Date.now()).retryAt).toBe(Date.now() + 60000);
+  });
+
+  function checkTomorrow(midnight, count) {
+    const start = Date.parse(midnight) - slot;
+    jest.setSystemTime(start);
+    const all = prices(start, count + 1);
+    const run = clock();
+    expect(run.finish(run.begin(start), all, start)).toBe(true);
+    const gap = clock();
+    const missing = all.splice(10, 1);
+    expect(gap.finish(gap.begin(start), all, start)).toBe(false);
+    expect(gap.claimSlot(start, start)).toBe(false);
+    jest.advanceTimersByTime(60000);
+    expect(gap.finish(gap.begin(Date.now()), missing, Date.now())).toBe(true);
+  }
+
+  test('spring eve requires all 92 tomorrow slots', function() {
+    checkTomorrow('2026-03-28T23:00:00Z', 92);
+  });
+
+  test('autumn eve requires all 100 tomorrow slots', function() {
+    checkTomorrow('2026-10-24T22:00:00Z', 100);
+  });
+
+  test('midnight clears backoff when the expired gap is no longer required', function() {
+    const run = clock();
+    const midnight = Date.parse('2026-01-15T23:00:00Z');
+    jest.setSystemTime(midnight - 1000);
+    expect(run.finish(run.begin(Date.now()), prices(midnight, 96), Date.now())).toBe(false);
+    jest.advanceTimersByTime(1000);
+    expect(run.inspect(Date.now())).toMatchObject({ complete: true, retryAt: 0, fetchDue: false });
+  });
 });

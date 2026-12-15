@@ -33,11 +33,16 @@ function createPriceRecovery(timeZone, fetchHour) {
     const cache = [];
     for (const [time, entry] of prices) {
       if (time < start) prices.delete(time);
-      else cache.push(entry);
+      else cache.push({ ...entry });
     }
     cache.sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
     const complete = cache.length >= (end - start) / SLOT
       && cache.slice(0, (end - start) / SLOT).every((entry, i) => Date.parse(entry.startsAt) === start + i * SLOT);
+    // A day rollover can remove a missing interval during backoff.
+    if (complete) {
+      failures = 0;
+      retryAt = 0;
+    }
     return {
       start,
       cache,
@@ -72,8 +77,6 @@ function createPriceRecovery(timeZone, fetchHour) {
       failures = Math.min(5, failures + 1);
       return false;
     }
-    failures = 0;
-    retryAt = 0;
     return true;
   }
 

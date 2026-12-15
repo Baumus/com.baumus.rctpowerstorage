@@ -9,7 +9,6 @@ const {
 } = require('./time-scheduling-core');
 const {
   INTERVAL_MINUTES,
-  DEFAULT_DAILY_FETCH_HOUR,
   DEFAULT_CHARGE_POWER_KW,
   DEFAULT_TARGET_SOC,
   DEFAULT_MIN_SOC_THRESHOLD,
@@ -192,7 +191,8 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.log('Energy Optimizer Device has been initialized');
 
     // Initialize tracking variables for time-based checks
-    this.lastDailyFetchDate = null;
+    this.priceSession = null;
+    this.refreshPriceSettings = false;
     this.lastOptimizationCheckMinute = -1;
     this.lastDataCollectionMinute = -1;
     this.lastBatteryMode = null;
@@ -340,9 +340,20 @@ class EnergyOptimizerDevice extends RCTDevice {
       }
 
       // Run initial price fetch, optimization and data collection
+      const started = Date.now();
       const fetched = await this.fetchPricesFromTibber();
       if (epoch !== this.controlEpoch) return;
+      const prices = tibberPrices.coverage(this);
+      if (prices?.complete && prices.start > started) {
+        this.priceSession.recoveredSlot = prices.start;
+        await this.invalidPlan(epoch);
+        if (epoch === this.controlEpoch && !this.releasePending) {
+          await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.prices_ready'));
+        }
+        return;
+      }
       if (fetched === false) {
+        if (this.priceSession) this.priceSession.degraded = true;
         this.currentStrategy = null;
         await this.invalidPlan(epoch);
         return;
@@ -377,6 +388,8 @@ class EnergyOptimizerDevice extends RCTDevice {
     delivery.stop(this);
     this.controlEpoch = (this.controlEpoch || 0) + 1;
     this.controlStopped = true;
+    this.priceSession = null;
+    this.refreshPriceSettings = false;
     this.priceCache = [];
     this.currentStrategy = null;
     this._lastStrategyInputHash = null;
@@ -445,7 +458,9 @@ class EnergyOptimizerDevice extends RCTDevice {
     if (!this.currentStrategy?.invalid) this.currentStrategy = null;
     await this.releaseOverride(true);
     if (epoch === this.controlEpoch) {
-      const key = this.releasePending ? 'status.release_pending' : 'status.no_data';
+      const missing = tibberPrices.coverage(this)?.complete === false;
+      const reason = missing ? 'status.prices_incomplete' : 'status.no_data';
+      const key = this.releasePending ? 'status.release_pending' : reason;
       await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__(key));
     }
     return false;
@@ -501,34 +516,33 @@ class EnergyOptimizerDevice extends RCTDevice {
     this._updateDeviceDataRunning = true;
 
     const now = new Date();
-    const currentHour = now.getHours();
     const currentMinute = now.getMinutes();
-    const currentDate = now.toDateString();
 
     try {
-      if (this.controlledId && (!this.currentStrategy || this.currentStrategy.invalid
-        || !Number.isFinite(getPriceAtTime(now, this.priceCache, INTERVAL_MINUTES)))) {
-        await this.invalidPlan(epoch);
+      // Homey commits new settings after onSettings returns. Never fetch
+      // against the old home during the callback.
+      if (this.refreshPriceSettings && !this.validateConfiguration().valid) {
+        await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.error_config'));
+        return;
+      }
+      const prices = tibberPrices.coverage(this);
+      this.refreshPriceSettings = false;
+      const recovering = prices && (!prices.complete || this.priceSession.degraded);
+      if (recovering) {
+        await this.recoverPrices(epoch, prices);
         if (epoch !== this.controlEpoch) return;
-      }
-
-      // Check the running override before any price fetch or replanning.
-      if (this.controlledId || this.releasePending) {
-        if (!await strategyExecutionService.checkActiveSoc(this, epoch) || epoch !== this.controlEpoch) return;
-      }
-
-      // 1. Check for daily price fetch (at configured hour, minute 0)
-      const fetchHour = this.getSettingOrDefault('daily_fetch_hour', DEFAULT_DAILY_FETCH_HOUR);
-      if (currentHour === fetchHour && currentMinute === 0 && this.lastDailyFetchDate !== currentDate) {
-        this.log(`🔄 Daily price fetch triggered at ${now.toLocaleTimeString('de-DE')}`);
-        const ok = await this.fetchPricesFromTibber();
-        if (ok && epoch === this.controlEpoch) {
-          this.lastDailyFetchDate = currentDate;
-          await this.calculateOptimalStrategy({ force: true });
+      } else {
+        if (this.controlledId && (!this.currentStrategy || this.currentStrategy.invalid
+          || !Number.isFinite(getPriceAtTime(now, this.priceCache, INTERVAL_MINUTES)))) {
+          await this.invalidPlan(epoch);
+          if (epoch !== this.controlEpoch) return;
+        }
+        if (this.controlledId || this.releasePending) {
+          if (!await strategyExecutionService.checkActiveSoc(this, epoch) || epoch !== this.controlEpoch) return;
         }
       }
 
-      // 2. Check for data collection (every 15 minutes: 0, 15, 30, 45)
+      // Check for data collection (every 15 minutes: 0, 15, 30, 45)
       const isQuarterHour = (currentMinute % 15 === 0);
       if (isQuarterHour && this.lastDataCollectionMinute !== currentMinute) {
         this.log(`📊 Data collection triggered at ${now.toLocaleTimeString('de-DE')}`);
@@ -536,7 +550,10 @@ class EnergyOptimizerDevice extends RCTDevice {
         await this.collectCurrentData();
       }
 
-      // 3. Check for optimization execution (every 15 minutes: 0, 15, 30, 45)
+      if (recovering) return;
+      if (prices && (this.priceSession?.recoveredSlot === prices.start
+        || tibberPrices.coverage(this)?.start !== prices.start)) return;
+      // Check for optimization execution (every 15 minutes: 0, 15, 30, 45)
       if (isQuarterHour && this.lastOptimizationCheckMinute !== currentMinute) {
         this.log(`⚡ Optimization check triggered at ${now.toLocaleTimeString('de-DE')}`);
         this.lastOptimizationCheckMinute = currentMinute;
@@ -549,6 +566,22 @@ class EnergyOptimizerDevice extends RCTDevice {
     } finally {
       this._updateDeviceDataRunning = false;
     }
+  }
+
+  async recoverPrices(epoch, prices) {
+    // Release before network I/O; no planning or economic writes in this tick.
+    if (this.currentStrategy || this.controlledId || this.releasePending) {
+      await this.invalidPlan(epoch);
+      if (epoch !== this.controlEpoch || this.releasePending) return;
+    }
+    if (prices.fetchDue) await this.fetchPricesFromTibber();
+    if (epoch !== this.controlEpoch || this.releasePending) return;
+    const state = tibberPrices.coverage(this);
+    if (!state) return;
+    this.priceSession.degraded = !state.complete;
+    if (state.complete) this.priceSession.recoveredSlot = state.start;
+    const key = state.complete ? 'status.prices_ready' : 'status.prices_incomplete';
+    await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__(key));
   }
 
   /**
@@ -582,7 +615,7 @@ class EnergyOptimizerDevice extends RCTDevice {
   }
 
   /**
-   * Fetch current prices from Tibber API (called once per day)
+   * Fetch missing Tibber coverage subject to per-run backoff
    */
   async fetchPricesFromTibber() {
     return tibberPrices.fetchPricesFromTibber(this);
@@ -602,6 +635,10 @@ class EnergyOptimizerDevice extends RCTDevice {
   async calculateOptimalStrategy({ force = false, measuredSoc } = {}) {
     const epoch = this.controlEpoch;
     try {
+      if (tibberPrices.coverage(this)?.complete === false) {
+        await this.invalidPlan(epoch);
+        return;
+      }
       await strategyCalculationService.calculateOptimalStrategy(this, { force, measuredSoc });
     } catch (error) {
       if (epoch === this.controlEpoch) {
@@ -688,6 +725,7 @@ class EnergyOptimizerDevice extends RCTDevice {
    * Execute the current optimization strategy
    */
   async executeOptimizationStrategy() {
+    if (tibberPrices.coverage(this)?.complete === false) return this.invalidPlan(this.controlEpoch);
     return strategyExecutionService.executeOptimizationStrategy(this, this.controlEpoch);
   }
 
@@ -709,7 +747,8 @@ class EnergyOptimizerDevice extends RCTDevice {
     const current = () => !this.ownerRelease && !this.controlStopped && !this.deleted && epoch === this.controlEpoch
       && (!decision.slot?.charge || (this.delivery === decision.slot && Date.now() < decision.slot.deadline))
       && Boolean(plan) && plan === this.currentStrategy && !plan.invalid
-      && (decision.mode === 'NORMAL' || Date.now() < decision.socExpires);
+      && (decision.mode === 'NORMAL' || (Date.now() < decision.socExpires
+        && tibberPrices.coverage(this)?.complete !== false));
     if (!current()) return false;
     const { id } = batteryDevice.getData();
     if (this.controlledId && this.controlledId !== id) {
@@ -917,7 +956,13 @@ class EnergyOptimizerDevice extends RCTDevice {
       const stopping = this.stopOptimizer();
       const epoch = this.controlEpoch;
       await stopping;
-      if (epoch === this.controlEpoch) await this.startOptimizer();
+      if (epoch !== this.controlEpoch || this.deleted) return;
+      if (changedKeys.some((key) => ['tibber_home_id', 'tibber_token', 'daily_fetch_hour'].includes(key))) {
+        this.refreshPriceSettings = true;
+        this.controlStopped = false;
+        return;
+      }
+      await this.startOptimizer();
     } else if (changedKeys.some((key) => [
       'target_soc',
       'charge_power_kw',

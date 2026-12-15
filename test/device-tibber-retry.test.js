@@ -1,3 +1,5 @@
+/* eslint-env jest */
+
 'use strict';
 
 // Allow requiring Homey SDK classes in plain Node tests
@@ -31,6 +33,7 @@ describe('EnergyOptimizerDevice Tibber retry/backoff', () => {
 
     optimizer.homey = {
       __: (k) => k,
+      clock: { getTimezone: () => 'UTC' },
       i18n: { getLanguage: () => 'en' },
     };
 
@@ -59,7 +62,10 @@ describe('EnergyOptimizerDevice Tibber retry/backoff', () => {
                   id: 'home1',
                   currentSubscription: {
                     priceInfo: {
-                      today: [],
+                      today: Array.from({ length: 48 }, (_, i) => ({
+                        startsAt: new Date(Date.parse('2024-01-15T12:00:00Z') + i * 900000).toISOString(),
+                        total: 0,
+                      })),
                       tomorrow: [],
                     },
                   },
@@ -78,10 +84,10 @@ describe('EnergyOptimizerDevice Tibber retry/backoff', () => {
 
     // Wait for all promises and timers to settle
     await jest.runAllTimersAsync();
-    await promise;
+    expect(await promise).toBe(true);
 
     expect(global.fetch).toHaveBeenCalledTimes(2);
-    expect(optimizer._tibberCircuit.failures).toBe(0);
+    expect(optimizer.priceSession.recovery.inspect(Date.now()).retryAt).toBe(0);
 
     Math.random.mockRestore();
   });
