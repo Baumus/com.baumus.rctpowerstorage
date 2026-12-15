@@ -14,6 +14,8 @@
     "stopped": "Gestoppt",
     "error_config": "Konfigurationsfehler",
     "error": "Fehler",
+    "prices_incomplete": "Preise unvollständig – Steuerung pausiert",
+    "prices_ready": "Preise vollständig – nächste Prüfung ausstehend",
     "fetching_prices": "Lade Preise...",
     "charging": "Lädt",
     "monitoring": "Beobachtet",

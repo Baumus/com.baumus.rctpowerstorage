@@ -207,7 +207,7 @@ function getStrategyInputHash(host) {
  * Calculate optimal charging strategy based on price data.
  * Host-based service module: operates on the EnergyOptimizerDevice instance.
  */
-async function calculateOptimalStrategy(host, { force = false, measuredSoc } = {}) {
+async function calculateOptimalStrategy(host, { force = false, measuredSoc, measuredCapacity } = {}) {
   const now = new Date();
   const sunriseTrigger = getSunriseRecalcTrigger(host, now);
   const forceRecalc = Boolean(force || sunriseTrigger.force);
@@ -268,7 +268,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc } = {
     host.log('Warning: Could not read current SoC from battery device');
   }
 
-  const batteryCapacity = parseFloat(batteryDevice.getSetting('battery_capacity')) || DEFAULT_BATTERY_CAPACITY_KWH;
+  const batteryCapacity = measuredCapacity ?? (parseFloat(batteryDevice.getSetting('battery_capacity')) || DEFAULT_BATTERY_CAPACITY_KWH);
   const chargePowerKW = host.normalizedChargePowerKW;
   const energyPerInterval = chargePowerKW * INTERVAL_HOURS;
   const maxTargetSoc = host.normalizedTargetSoc || (DEFAULT_TARGET_SOC / 100);

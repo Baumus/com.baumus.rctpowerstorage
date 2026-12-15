@@ -339,6 +339,11 @@ class MyDevice extends RCTDevice {
   }
 
   // Control must not reuse a persisted Homey capability or substitute tower 1 on failure.
+  setControlTowers(capacities) {
+    this._controlTowerCount = capacities.length;
+    this.controlCapacities = capacities;
+  }
+
   async readControlSoc() {
     await this.ensureConnection({ throwOnError: true });
     const { conn } = this;
@@ -350,8 +355,7 @@ class MyDevice extends RCTDevice {
     };
     const first = await read(Identifier.BATTERY_TOWER_1_SOC);
     if (this._controlTowerCount === 1) return Math.round(first * 100);
-    const a = this._tower1CapacityKWh;
-    const b = this._tower2CapacityKWh;
+    const [a, b] = this.controlCapacities || [this._tower1CapacityKWh, this._tower2CapacityKWh];
     if (this._controlTowerCount !== 2 || !(a > 0 && b > 0) || !Number.isFinite(a + b)) {
       throw new Error('Unknown battery configuration');
     }

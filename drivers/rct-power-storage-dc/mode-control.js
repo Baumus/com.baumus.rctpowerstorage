@@ -154,6 +154,13 @@ function apply(device, operation, control) {
       }
       return current();
     } catch (error) {
+      // A rejected first step dispatched no optimizer command. Do not
+      // claim the library's protective action or erase pre-existing ownership.
+      if (started && !previous && error.code === 'BATTERY_NOT_NORMAL'
+        && error.modeResult?.outcome === 'blocked' && error.modeResult.verified === 0) {
+        await device.unsetStoreValue(KEY);
+        throw error;
+      }
       if (started) return warn(device, error);
       throw error;
     }

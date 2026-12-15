@@ -91,7 +91,10 @@ function fixture(mode, failedStep, error) {
     updateBatteryStatus: jest.fn(),
     validateConfiguration: () => ({ valid: true }),
     fetchPricesFromTibber: jest.fn(),
-    calculateOptimalStrategy: jest.fn(),
+    decisionInputs: async () => ({ current: () => true, soc: 50, capacity: 10 }),
+    calculateOptimalStrategy: jest.fn(async () => {
+      host.currentStrategy = {};
+    }),
     collectCurrentData: jest.fn(),
     setAvailable: jest.fn(),
     setUnavailable: jest.fn(),

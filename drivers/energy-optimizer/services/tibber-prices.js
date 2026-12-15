@@ -1,140 +1,129 @@
 'use strict';
 
-const { filterCurrentAndFutureIntervals } = require('../time-scheduling-core');
-const { INTERVAL_MINUTES } = require('../constants');
+const { createPriceRecovery } = require('../price-recovery-core');
+const { DEFAULT_DAILY_FETCH_HOUR, INTERVAL_MINUTES } = require('../constants');
 
-async function fetchPricesFromTibber(host) {
-  const epoch = host.controlEpoch;
-  try {
-    // Simple circuit breaker to avoid hammering Tibber when unreachable.
-    if (!host._tibberCircuit) {
-      host._tibberCircuit = { failures: 0, nextAllowedAt: 0 };
-    }
-
-    const now = Date.now();
-    if (host._tibberCircuit.nextAllowedAt && now < host._tibberCircuit.nextAllowedAt) {
-      const waitSec = Math.ceil((host._tibberCircuit.nextAllowedAt - now) / 1000);
-      if (typeof host.debug === 'function') host.debug(`⏳ Tibber fetch blocked by circuit breaker (${waitSec}s remaining)`);
-      return false;
-    }
-
-    if (typeof host.log === 'function') host.log('📡 Fetching Tibber prices from API...');
-    if (typeof host.setCapabilityValueIfChanged === 'function') {
-      await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__('status.fetching_prices'));
-    }
-
-    const tibberToken = typeof host.getSettingOrDefault === 'function'
-      ? host.getSettingOrDefault('tibber_token', '')
-      : '';
-    const tibberHomeId = typeof host.getSettingOrDefault === 'function'
-      ? host.getSettingOrDefault('tibber_home_id', '')
-      : '';
-
-    const query = `
-        {
-          viewer {
-            homes {
-              id
-              currentSubscription {
-                priceInfo(resolution: QUARTER_HOURLY) {
-                  today { startsAt total }
-                  tomorrow { startsAt total }
-                }
+// Keep the transport side-effect free: even a late JSON body cannot update Homey.
+async function loadPrices(host, tibberHomeId) {
+  const tibberToken = host.getSettingOrDefault('tibber_token', '');
+  const query = `
+      {
+        viewer {
+          homes {
+            id
+            currentSubscription {
+              priceInfo(resolution: QUARTER_HOURLY) {
+                today { startsAt total }
+                tomorrow { startsAt total }
               }
             }
           }
         }
-      `;
+      }
+    `;
 
-    const response = await host._fetchWithRetry('https://api.tibber.com/v1-beta/gql', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${tibberToken}`,
-      },
-      body: JSON.stringify({ query }),
-    }, {
-      timeoutMs: 12000,
-      maxAttempts: 3,
-      baseDelayMs: 1000,
-      maxDelayMs: 15000,
-    });
+  const response = await host._fetchWithRetry('https://api.tibber.com/v1-beta/gql', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${tibberToken}`,
+    },
+    body: JSON.stringify({ query }),
+  }, {
+    timeoutMs: 12000,
+    maxAttempts: 3,
+    baseDelayMs: 1000,
+    maxDelayMs: 15000,
+  });
 
-    if (!response.ok) {
-      throw new Error(`Tibber API error: ${response.status} ${response.statusText}`);
-    }
-
-    const data = await response.json();
-
-    // Validate response structure
-    if (!data || !data.data || !data.data.viewer || !Array.isArray(data.data.viewer.homes)) {
-      throw new Error('Unexpected Tibber API response format');
-    }
-
-    if (data.errors) {
-      throw new Error(`Tibber API errors: ${JSON.stringify(data.errors)}`);
-    }
-
-    const home = data.data.viewer.homes.find((h) => h.id === tibberHomeId);
-
-    if (!home) {
-      throw new Error(host.homey.__('error.home_not_found'));
-    }
-
-    const { priceInfo } = home.currentSubscription;
-    const today = priceInfo.today || [];
-    const tomorrow = priceInfo.tomorrow || [];
-
-    if (epoch !== host.controlEpoch) return false;
-    const nowDate = new Date();
-    // Include current and future intervals using pure function
-    host.priceCache = filterCurrentAndFutureIntervals(
-      [...today, ...tomorrow],
-      nowDate,
-      INTERVAL_MINUTES,
-    );
-
-    if (typeof host.log === 'function') {
-      host.log(`✅ Fetched ${host.priceCache.length} price intervals (from ${host.priceCache.length > 0 ? new Date(host.priceCache[0].startsAt).toLocaleString() : 'N/A'})`);
-    }
-
-    if (typeof host.setAvailable === 'function') {
-      await host.setAvailable();
-    }
-
-    // Reset circuit breaker on success
-    host._tibberCircuit.failures = 0;
-    host._tibberCircuit.nextAllowedAt = 0;
-    return true;
-  } catch (error) {
-    if (epoch !== host.controlEpoch) return false;
-    if (typeof host.error === 'function') host.error('Error fetching prices:', error);
-
-    if (typeof host.setCapabilityValueIfChanged === 'function') {
-      await host.setCapabilityValueIfChanged('optimizer_status', `${host.homey.__('status.error')}: ${error.message}`);
-    }
-
-    // Trip circuit breaker progressively on repeated failures
-    if (!host._tibberCircuit) {
-      host._tibberCircuit = { failures: 0, nextAllowedAt: 0 };
-    }
-    host._tibberCircuit.failures += 1;
-    const { failures } = host._tibberCircuit;
-    if (failures >= 3) {
-      const baseMs = 5 * 60 * 1000; // 5 minutes
-      const backoffMs = Math.min(6 * 60 * 60 * 1000, baseMs * (2 ** (failures - 3)));
-      host._tibberCircuit.nextAllowedAt = Date.now() + backoffMs;
-    }
-
-    // Don't set unavailable for temporary API errors
-    if (typeof host.setUnavailable === 'function' && !error.message.includes('API error')) {
-      await host.setUnavailable(error.message);
-    }
-
-    return false;
+  if (!response.ok) {
+    throw new Error(`Tibber API error: ${response.status} ${response.statusText}`);
   }
+
+  const data = await response.json();
+
+  // Validate response structure
+  if (!data || !data.data || !data.data.viewer || !Array.isArray(data.data.viewer.homes)) {
+    throw new Error('Unexpected Tibber API response format');
+  }
+
+  if (data.errors) {
+    throw new Error('Tibber API errors');
+  }
+
+  const home = data.data.viewer.homes.find((h) => h.id === tibberHomeId);
+
+  if (!home) {
+    throw new Error(host.homey.__('error.home_not_found'));
+  }
+
+  const { priceInfo } = home.currentSubscription;
+  return [...(priceInfo.today || []), ...(priceInfo.tomorrow || [])];
 }
 
-module.exports = {
-  fetchPricesFromTibber,
-};
+function session(host) {
+  const home = host.getSettingOrDefault('tibber_home_id', '');
+  const hour = host.getSettingOrDefault('daily_fetch_hour', DEFAULT_DAILY_FETCH_HOUR);
+  const zone = host.homey.clock.getTimezone();
+  const previous = host.priceSession;
+  if (!previous || previous.home !== home || previous.hour !== hour || previous.zone !== zone
+    || previous.epoch !== host.controlEpoch) {
+    host.priceCache = [];
+    host.priceSession = {
+      home, hour, zone, epoch: host.controlEpoch, recovery: createPriceRecovery(zone, hour),
+    };
+  }
+  return host.priceSession;
+}
+
+function project(host, run, state) {
+  // Keep the entire merge in recovery. Do not feed disjoint optional
+  // tomorrow slots into the solver before the daily fetch hour.
+  const gap = state.cache.findIndex((entry, i) => Date.parse(entry.startsAt)
+    !== state.start + i * INTERVAL_MINUTES * 60000);
+  host.priceCache = state.complete && gap >= 0 ? state.cache.slice(0, gap) : state.cache;
+  run.hiddenFrom = state.complete && gap >= 0 ? Date.parse(state.cache[gap].startsAt) : null;
+}
+
+function coverage(host) {
+  if (!host.priceSession && !host.refreshPriceSettings) return null;
+  const run = session(host);
+  const state = run.recovery.inspect(Date.now());
+  // A poll can skip the entire gap. Reveal the retained suffix without
+  // changing indexes of a still-current projection on every control check.
+  if (state.complete && run.hiddenFrom != null && state.start >= run.hiddenFrom) {
+    project(host, run, state);
+    run.degraded = true;
+  }
+  return state;
+}
+
+async function fetchPricesFromTibber(host) {
+  if (host.controlStopped || host.deleted) return false;
+  const run = session(host);
+  const request = run.recovery.begin(Date.now());
+  if (!request) return false;
+
+  let entries = [];
+  let timer;
+  try {
+    // Includes retry sleeps and response.json(), even when abort is ignored.
+    entries = await Promise.race([
+      loadPrices(host, run.home),
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve([]), 45000);
+      }),
+    ]);
+  } catch (error) {
+    if (host.priceSession === run) host.error('Tibber price request failed');
+  } finally {
+    clearTimeout(timer);
+    run.recovery.finish(request, entries, Date.now());
+  }
+  if (host.controlStopped || host.deleted || host.priceSession !== run || session(host) !== run) return false;
+  const state = run.recovery.inspect(Date.now());
+  project(host, run, state);
+  return state.complete;
+}
+
+module.exports = { fetchPricesFromTibber, coverage };

@@ -2,7 +2,17 @@
 
 'use strict';
 
-jest.mock('homey', () => ({ Device: class {} }), { virtual: true });
+const readInputs = require('../drivers/energy-optimizer/services/decision-inputs');
+
+jest.mock('homey', () => ({
+  Device: class {
+
+    async setUnavailable(message) {
+      this.unavailableReason = message;
+    }
+
+  },
+}), { virtual: true });
 jest.mock('../drivers/energy-optimizer/optimizer-core', () => ({
   ...jest.requireActual('../drivers/energy-optimizer/optimizer-core'),
   optimizeStrategyWithLp: jest.fn(),
@@ -103,6 +113,7 @@ function fixture() {
       },
       startPolling: jest.fn(),
       validateConfiguration: () => ({ valid: true }),
+      decisionInputs: async () => ({ current: () => true, soc: 50, capacity: 10 }),
       collectGridPower: () => 0,
       collectCurrentData: jest.fn(),
       saveHistoricalData: jest.fn(),
@@ -144,6 +155,464 @@ describe('Energy Optimizer tile', function() {
 
   afterEach(function() {
     return jest.useRealTimers();
+  });
+
+  async function running() {
+    const { boot, battery, conn } = fixture();
+    const { host, toggle } = await boot();
+    delete host.fetchPricesFromTibber;
+    delete host.decisionInputs;
+    conn._enqueueRequest = (job) => job();
+    conn._queryNow = (id) => (id.type === 'float32' ? conn.queryFloat32(id) : conn.query(id));
+    const start = Date.now();
+    const today = Array.from({ length: 192 }, (_, i) => ({
+      startsAt: new Date(start + i * 900000).toISOString(),
+      total: 0.1,
+    }));
+    const home = { id: 'home', currentSubscription: { priceInfo: { today } } };
+    host.homey.clock = { getTimezone: () => 'Europe/Berlin' };
+    host.getSettings().tibber_home_id = 'home';
+    host._fetchWithRetry = jest.fn(async () => ({
+      ok: true, json: async () => ({ data: { viewer: { homes: [home] } } }),
+    }));
+    const original = conn.query.getMockImplementation();
+    conn.query.mockImplementation(async (id) => (id === Identifier.BATTERY_SYSTEM_TOWER_COUNT ? 1 : original(id)));
+    conn.queryFloat32.mockImplementation(async (id) => {
+      if (id === Identifier.BATTERY_TOWER_1_CAPACITY_AH) return 50;
+      if (id === Identifier.BATTERY_TOWER_1_VOLTAGE) return 200;
+      return 0.5;
+    });
+    optimizeStrategyWithLp.mockImplementation(() => ({
+      ...plan(), chargeIntervals: [{ startsAt: new Date(Math.floor(Date.now() / 900000) * 900000).toISOString() }],
+    }));
+    battery.getAvailable = () => true;
+    conn.conn = { destroyed: false };
+    await toggle(true);
+    expect(conn.write.mock.calls).toEqual(charge);
+    conn.write.mockClear();
+    host.collectCurrentData.mockClear();
+    return {
+      host, toggle, conn, battery, boot,
+    };
+  }
+
+  function latePlan(budget) {
+    const startsAt = new Date(Math.floor(Date.now() / 900000) * 900000).toISOString();
+    optimizeStrategyWithLp.mockReturnValue({ ...plan(), chargeIntervals: [{ startsAt, plannedGridEnergyKWh: budget }] });
+  }
+
+  async function checkOutage(budget) {
+    jest.setSystemTime(new Date('2025-01-15T13:45:00Z'));
+    const { host, conn, battery } = await running();
+    jest.advanceTimersByTime(780000);
+    conn.queryFloat32.mockRejectedValueOnce(new Error('offline'));
+    await host.updateDeviceData();
+    expect(host.currentStrategy).toBeNull();
+    conn.write.mockClear();
+    conn.conn = {};
+    jest.advanceTimersByTime(540000);
+    latePlan(budget);
+    battery.readDelivery = async () => ({ at: Date.now(), gridW: 500, batteryW: 500 });
+    await Promise.all([host.updateDeviceData(), host.updateDeviceData()]);
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual(charge);
+    expect(host.delivery.deadline).toBe(Date.now() + Math.min(480000, budget * 7200000));
+    await jest.advanceTimersByTimeAsync(host.delivery.deadline - Date.now());
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
+  }
+
+  test('S12: outage 13:58, return 14:07, limited by energy', function() {
+    return checkOutage(0.04);
+  });
+  test('S12: outage 13:58, return 14:07, limited by 14:15', function() {
+    return checkOutage(0.1);
+  });
+
+  async function checkDual(field) {
+    const { host, conn } = await running();
+    await host.releaseOverride(true);
+    conn.write.mockClear();
+    jest.advanceTimersByTime(960000);
+    let fail = true;
+    const original = conn.query.getMockImplementation();
+    conn.query.mockImplementation(async (id) => {
+      if (id !== Identifier.BATTERY_SYSTEM_TOWER_COUNT) return original(id);
+      return fail && field === 'SYSTEM_TOWER_COUNT' ? null : 2;
+    });
+    conn.queryFloat32.mockImplementation(async (id) => {
+      if (fail && id === Identifier[`BATTERY_${field}`]) throw new Error('offline');
+      if (id === Identifier.BATTERY_TOWER_1_SOC) return 0;
+      if (id === Identifier.BATTERY_TOWER_2_SOC) return 0.8;
+      if (id === Identifier.BATTERY_TOWER_1_CAPACITY_AH) return 10;
+      if (id === Identifier.BATTERY_TOWER_2_CAPACITY_AH) return 30;
+      return 200;
+    });
+    await host.updateDeviceData();
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(host.currentStrategy).toBeNull();
+    fail = false;
+    await host.updateDeviceData();
+    expect(optimizeStrategyWithLp.mock.lastCall[1]).toMatchObject({ currentSoc: 0.6, batteryCapacity: 8 });
+    expect(conn.write.mock.calls).toEqual(charge);
+  }
+
+  test('S12: unknown topology then dual', function() {
+    return checkDual('SYSTEM_TOWER_COUNT');
+  });
+  test('S12: incomplete capacity then dual', function() {
+    return checkDual('TOWER_2_CAPACITY_AH');
+  });
+  test('S12: incomplete voltage then dual', function() {
+    return checkDual('TOWER_2_VOLTAGE');
+  });
+  test('S12: incomplete SoC then dual', function() {
+    return checkDual('TOWER_2_SOC');
+  });
+
+  test('S12: expired snapshot after LP must be replaced, not executed', async function() {
+    const { host, conn } = await running();
+    await host.releaseOverride(true);
+    conn.write.mockClear();
+    jest.advanceTimersByTime(960000);
+    const calculate = host.calculateOptimalStrategy.bind(host);
+    jest.spyOn(host, 'calculateOptimalStrategy').mockImplementationOnce(async (options) => {
+      await calculate(options);
+      jest.advanceTimersByTime(10000);
+    });
+    await host.updateDeviceData();
+    expect(host.currentStrategy).toBeNull();
+    expect(conn.write).not.toHaveBeenCalled();
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual(charge);
+  });
+
+  test('S12: configured grid and solar need fresh readings including valid zero', async function() {
+    const { host, conn } = await running();
+    await host.releaseOverride(true);
+    conn.write.mockClear();
+    jest.advanceTimersByTime(960000);
+    Object.assign(host.getSettings(), { grid_device_id: 'grid', solar_device_id: 'pv' });
+    const read = conn.queryFloat32.getMockImplementation();
+    const sensors = [Identifier.TOTAL_GRID_POWER_W, Identifier.SOLAR_GEN_A_POWER_W, Identifier.SOLAR_GEN_B_POWER_W];
+    let missing;
+    conn.queryFloat32.mockImplementation(async (id) => {
+      if (id === missing) return null;
+      return sensors.includes(id) ? 0 : read(id);
+    });
+    for (const id of sensors) {
+      missing = id;
+      await host.updateDeviceData();
+      expect(host.currentStrategy).toBeNull();
+      expect(conn.write).not.toHaveBeenCalled();
+    }
+    missing = null;
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual(charge);
+  });
+
+  test('S12: final SoC failure discards plan and allows a fresh decision', async function() {
+    const { host, conn, battery } = await running();
+    await host.releaseOverride(true);
+    conn.write.mockClear();
+    jest.advanceTimersByTime(960000);
+    jest.spyOn(battery, 'readControlSoc').mockResolvedValueOnce(null);
+    await host.updateDeviceData();
+    expect(host.currentStrategy).toBeNull();
+    expect(host.lastBatteryMode).toBe('NORMAL');
+    expect(conn.write).not.toHaveBeenCalled();
+    await host.updateDeviceData();
+    expect(optimizeStrategyWithLp).toHaveBeenCalledTimes(3);
+    expect(conn.write.mock.calls).toEqual(charge);
+  });
+
+  test('S12: blocked first step permits a new plan', async function() {
+    const { host, conn } = await running();
+    await host.releaseOverride(true);
+    conn.write.mockClear();
+    jest.advanceTimersByTime(960000);
+    latePlan(0.01);
+    jest.spyOn(conn, 'writeMode').mockRejectedValueOnce(Object.assign(new Error('blocked'), {
+      code: 'BATTERY_NOT_NORMAL', modeResult: { outcome: 'blocked', verified: 0 },
+    }));
+    await host.updateDeviceData();
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(host.currentStrategy).toBeNull();
+    await host.updateDeviceData();
+    await host.updateDeviceData();
+    expect(optimizeStrategyWithLp).toHaveBeenCalledTimes(3);
+    expect(conn.write.mock.calls).toEqual(charge);
+  });
+
+  test('UTC slot: ON and immediate parallel polls share the start decision', async function() {
+    const { host, conn } = await running();
+    await Promise.all([host.updateDeviceData(), host.updateDeviceData()]);
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(host.collectCurrentData).not.toHaveBeenCalled();
+  });
+
+  test('UTC slot: late polls replan once with fresh SoC, no replay or synthetic history', async function() {
+    const { host, conn } = await running();
+    const replan = jest.spyOn(host, 'calculateOptimalStrategy');
+    const read = conn.queryFloat32.getMockImplementation();
+    conn.queryFloat32.mockImplementation(async (id) => (id === Identifier.BATTERY_TOWER_1_SOC ? 0.42 : read(id)));
+    jest.setSystemTime(new Date('2025-01-15T17:16:00Z'));
+    await Promise.all([host.updateDeviceData(), host.updateDeviceData()]);
+    await host.updateDeviceData();
+    expect(replan).toHaveBeenCalledTimes(1);
+    expect(replan).toHaveBeenCalledWith({ force: true, measuredSoc: 42, measuredCapacity: 10 });
+    jest.setSystemTime(new Date('2025-01-15T18:17:00Z'));
+    await host.updateDeviceData();
+    expect(replan).toHaveBeenCalledTimes(2);
+    expect(conn.write.mock.calls).toEqual([...charge, ...charge]);
+    expect(host.collectCurrentData).not.toHaveBeenCalled();
+  });
+
+  test('UTC slot: repeated Berlin hour and spring jump are distinct instants', async function() {
+    for (const date of ['2026-10-25', '2026-03-29']) {
+      jest.setSystemTime(new Date(`${date}T00:00:00Z`));
+      const { host, conn } = await running();
+      const replan = jest.spyOn(host, 'calculateOptimalStrategy');
+      for (const hour of ['00', '01']) {
+        jest.setSystemTime(new Date(`${date}T${hour}:16:00Z`));
+        await host.updateDeviceData();
+      }
+      expect(replan).toHaveBeenCalledTimes(2);
+      expect(conn.write.mock.calls).toEqual([...charge, ...charge]);
+    }
+  });
+
+  test('UTC slot: reconnect needs data, price recovery waits for a new plan, OFF stops', async function() {
+    const { host, conn, toggle } = await running();
+    const replan = jest.spyOn(host, 'calculateOptimalStrategy');
+    jest.setSystemTime(new Date('2025-01-15T17:16:00Z'));
+    conn.conn = { destroyed: false };
+    conn.query.mockImplementationOnce(async () => null);
+    await host.updateDeviceData();
+    expect(replan).not.toHaveBeenCalled();
+    host.priceSession.degraded = true;
+    jest.setSystemTime(new Date('2025-01-15T17:31:00Z'));
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual(normal);
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual([...normal, ...charge]);
+    await toggle(false);
+    conn.write.mockClear();
+    jest.setSystemTime(new Date('2025-01-15T18:01:00Z'));
+    await host.updateDeviceData();
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(replan).toHaveBeenCalledTimes(1);
+  });
+
+  test('UTC slot: delayed regular plan cannot execute in a later slot', async function() {
+    const { host, conn } = await running();
+    const calculate = host.calculateOptimalStrategy.bind(host);
+    host.calculateOptimalStrategy = async (options) => {
+      await calculate(options);
+      jest.setSystemTime(new Date('2025-01-15T17:30:00Z'));
+    };
+    const execute = jest.spyOn(host, 'executeOptimizationStrategy');
+    jest.setSystemTime(new Date('2025-01-15T17:15:00Z'));
+    await host.updateDeviceData();
+    expect(execute).not.toHaveBeenCalled();
+    expect(conn.write).not.toHaveBeenCalled();
+  });
+
+  test('UTC slot: old grid reading cannot move a command across a boundary', async function() {
+    const { host, conn } = await running();
+    jest.advanceTimersByTime(900000);
+    const entered = Promise.withResolvers();
+    const reading = Promise.withResolvers();
+    host.getSettings().grid_device_id = 'grid';
+    const read = conn.queryFloat32.getMockImplementation();
+    conn.queryFloat32.mockImplementation((id) => {
+      if (id !== Identifier.TOTAL_GRID_POWER_W) return read(id);
+      entered.resolve();
+      return reading.promise;
+    });
+    const pending = host.updateDeviceData();
+    await entered.promise;
+    jest.advanceTimersByTime(900000);
+    reading.resolve(0);
+    await pending;
+    expect(conn.write).not.toHaveBeenCalled();
+  });
+
+  test('UTC slot: restarted ON uses only its new plan, not an extra first poll', async function() {
+    const { host, conn, boot } = await running();
+    await host.onDeleted();
+    conn.write.mockClear();
+    jest.advanceTimersByTime(3600000);
+    const restarted = await boot();
+    await restarted.host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual(charge);
+  });
+
+  test('UTC slot: a multi-slot gap landing on a boundary is not a regular tick', async function() {
+    const { host, conn } = await running();
+    const replan = jest.spyOn(host, 'calculateOptimalStrategy');
+    jest.advanceTimersByTime(4 * 900000);
+    await host.updateDeviceData();
+    await host.updateDeviceData();
+    expect(replan).toHaveBeenCalledTimes(1);
+    expect(host.collectCurrentData).toHaveBeenCalledTimes(1);
+    expect(conn.write.mock.calls).toEqual(charge);
+  });
+
+  test('UTC slot: repeated start calls and polls cannot duplicate ON', async function() {
+    const { boot, conn } = fixture();
+    const { host, toggle } = await boot();
+    const entered = Promise.withResolvers();
+    const release = Promise.withResolvers();
+    host.collectCurrentData.mockImplementationOnce(() => {
+      entered.resolve();
+      return release.promise;
+    });
+    const on = toggle(true);
+    await entered.promise;
+    await host.startOptimizer();
+    await host.updateDeviceData();
+    release.resolve();
+    await on;
+    await toggle(true);
+    await host.startOptimizer();
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual(charge);
+  });
+
+  test('UTC slot: OFF during late SoC sampling discards the result', async function() {
+    const {
+      host, battery, toggle, conn,
+    } = await running();
+    const entered = Promise.withResolvers();
+    const reading = Promise.withResolvers();
+    const replan = jest.spyOn(host, 'calculateOptimalStrategy');
+    jest.spyOn(battery, 'readControlSoc').mockResolvedValueOnce(45);
+    conn.queryFloat32.mockImplementationOnce(() => {
+      entered.resolve();
+      return reading.promise;
+    });
+    jest.advanceTimersByTime(960000);
+    const tick = host.updateDeviceData();
+    await entered.promise;
+    await toggle(false);
+    reading.resolve(50);
+    await tick;
+    expect(replan).not.toHaveBeenCalled();
+    expect(conn.write.mock.calls).toEqual(normal);
+  });
+
+  async function repairToken(duringStop) {
+    const { boot, settings, conn } = fixture();
+    const { host, toggle } = await boot();
+    delete host.validateConfiguration;
+    delete host.fetchPricesFromTibber;
+    delete host.setUnavailable;
+    jest.spyOn(host, 'setUnavailable');
+    host.getAvailable = () => !host.unavailableReason;
+    host.setAvailable = jest.fn(async () => {
+      host.unavailableReason = null;
+    });
+    host.homey.clock = { getTimezone: () => 'Europe/Berlin' };
+    settings.tibber_home_id = 'home';
+    const today = Array.from({ length: 120 }, (_, i) => ({
+      startsAt: new Date(Date.now() + i * 900000).toISOString(),
+      total: 0.1,
+    }));
+    const home = { id: 'home', currentSubscription: { priceInfo: { today } } };
+    host._fetchWithRetry = jest.fn(async () => ({
+      ok: true, json: async () => ({ data: { viewer: { homes: [home] } } }),
+    }));
+    await toggle(true);
+    expect(host.setUnavailable).toHaveBeenCalledWith('error.missing_token');
+    expect(host.getAvailable()).toBe(false);
+    if (duringStop) host.saveHistoricalData.mockImplementationOnce(() => duringStop(host));
+    await host.onSettings({ changedKeys: ['tibber_token'], newSettings: { tibber_token: 'fixture' } });
+    expect(host._fetchWithRetry).not.toHaveBeenCalled();
+    settings.tibber_token = 'fixture';
+    await host.updateDeviceData();
+    expect(host.priceCache).toHaveLength(120);
+    expect(host.getAvailable()).toBe(false);
+    expect(host.setAvailable).not.toHaveBeenCalled();
+    expect(conn.write).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(900000);
+    return { host, toggle, conn };
+  }
+
+  test('R-002: only successful regular planning and execution restore availability', async function() {
+    const { host, conn } = await repairToken();
+    await host.updateDeviceData();
+    expect(optimizeStrategyWithLp).toHaveBeenCalled();
+    expect(conn.write.mock.calls).toEqual(charge);
+    expect(host.getAvailable()).toBe(true);
+    expect(host.setAvailable).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(900000);
+    await host.updateDeviceData();
+    expect(host.setAvailable).toHaveBeenCalledTimes(1);
+  });
+
+  test('R-002: a later unrelated unavailable reason survives a successful tick', async function() {
+    const { host, conn } = await repairToken();
+    await host.setUnavailable('unrelated');
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual(charge);
+    expect(host.unavailableReason).toBe('unrelated');
+    expect(host.setAvailable).not.toHaveBeenCalled();
+  });
+
+  test('R-002: an unrelated report during settings teardown supersedes the config error', async function() {
+    const { host, conn } = await repairToken((device) => device.setUnavailable('other'));
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual(charge);
+    expect(host.unavailableReason).toBe('other');
+    expect(host.setAvailable).not.toHaveBeenCalled();
+  });
+
+  test('R-002: solver failure cannot restore availability', async function() {
+    const { host, conn } = await repairToken();
+    optimizeStrategyWithLp.mockImplementationOnce(() => {
+      throw new Error('failed planning');
+    });
+    await host.updateDeviceData();
+    expect(optimizeStrategyWithLp).toHaveBeenCalled();
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(host.setAvailable).not.toHaveBeenCalled();
+  });
+
+  test('R-002: unverified write cannot restore availability', async function() {
+    const { host, conn } = await repairToken();
+    conn.write.mockRejectedValueOnce(new Error('offline'));
+    await host.updateDeviceData();
+    expect(conn.write).toHaveBeenCalled();
+    expect(host.setAvailable).not.toHaveBeenCalled();
+  });
+
+  test('R-002: OFF before regular tick leaves availability unchanged', async function() {
+    const { host, toggle, conn } = await repairToken();
+    await toggle(false);
+    await host.updateDeviceData();
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(host.setAvailable).not.toHaveBeenCalled();
+  });
+
+  test('R-002: delayed success from prior epoch after OFF cannot restore availability', async function() {
+    const { host, toggle, conn } = await repairToken();
+    let resume;
+    let entered;
+    const reporting = new Promise((resolve) => {
+      entered = resolve;
+    });
+    host.updateBatteryStatus.mockImplementationOnce(() => new Promise((resolve) => {
+      resume = resolve;
+      entered();
+    }));
+    const tick = host.updateDeviceData();
+    await reporting;
+    expect(conn.write.mock.calls).toEqual(charge);
+    await toggle(false);
+    resume();
+    await tick;
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
+    expect(host.setAvailable).not.toHaveBeenCalled();
   });
 
   async function metered({
@@ -506,10 +975,13 @@ describe('Energy Optimizer tile', function() {
     expect(conn.write.mock.calls).toEqual([...writes, ...normal]);
     expect(host.lastBatteryMode).toBe('NORMAL');
     expect(optimizeStrategyWithLp).toHaveBeenCalledTimes(1);
-    conn.queryFloat32.mockResolvedValueOnce(NaN);
+    expect(host.currentStrategy).toBeNull();
     await host.executeOptimizationStrategy();
     expect(conn.write).toHaveBeenCalledTimes(6);
-    await host.executeOptimizationStrategy();
+    jest.advanceTimersByTime(810000);
+    await host.fetchPricesFromTibber();
+    await host.updateDeviceData();
+    expect(optimizeStrategyWithLp).toHaveBeenCalledTimes(2);
     expect(conn.write.mock.calls).toEqual([...writes, ...normal, ...writes]);
   }
 
@@ -558,6 +1030,9 @@ describe('Energy Optimizer tile', function() {
     expect(host.lastBatteryMode).toBe('NORMAL');
     expect(conn.write).not.toHaveBeenCalled();
     await host.executeOptimizationStrategy();
+    expect(conn.write).not.toHaveBeenCalled();
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual(charge);
     await battery.disableBatteryDischarge();
     conn.queryFloat32.mockResolvedValueOnce(Infinity);
     await host.executeOptimizationStrategy();
@@ -586,6 +1061,49 @@ describe('Energy Optimizer tile', function() {
     await toggle(true);
     expect(host.lastBatteryMode).toBe('NORMAL');
     expect(conn.write).not.toHaveBeenCalled();
+  });
+
+  test('R-003: snapshot reads again after a pre-snapshot poll repopulates the FIFO cache', async function() {
+    const conn = new Connection('offline', 0, 60000);
+    const count = Identifier.BATTERY_SYSTEM_TOWER_COUNT;
+    const parser = new Parser();
+    const reads = [];
+    conn.conn = {
+      write(bytes, done) {
+        parser.buffer = bytes;
+        const { datagram } = parser.parse();
+        reads.push([datagram.cmd, datagram.id]);
+        done();
+      },
+    };
+    const values = new Map([
+      [count.id, [2]],
+      [Identifier.BATTERY_TOWER_1_CAPACITY_AH.id, [66, 72, 0, 0]],
+      [Identifier.BATTERY_TOWER_2_CAPACITY_AH.id, [66, 72, 0, 0]],
+      [Identifier.BATTERY_TOWER_1_VOLTAGE.id, [67, 72, 0, 0]],
+      [Identifier.BATTERY_TOWER_2_VOLTAGE.id, [67, 72, 0, 0]],
+      [Identifier.BATTERY_TOWER_1_SOC.id, [62, 128, 0, 0]],
+      [Identifier.BATTERY_TOWER_2_SOC.id, [63, 64, 0, 0]],
+    ]);
+    let release;
+    conn._receive = jest.fn(async ({ expect: { id } }) => new Datagram(Command.RESPONSE, id, values.get(id)))
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        release = () => resolve(new Datagram(Command.RESPONSE, count.id, [1]));
+      }));
+    const battery = { conn, ensureConnection: jest.fn(), setControlTowers: jest.fn() };
+    const poll = conn.query(count);
+    await jest.advanceTimersByTimeAsync(100);
+    expect(reads).toEqual([[Command.READ, count.id]]);
+    const snapshot = readInputs({ getSetting: jest.fn(), getDeviceById: () => battery, error: jest.fn() });
+    await jest.advanceTimersByTimeAsync(100);
+    expect(conn._requestQueue).toHaveLength(1);
+    release();
+    await jest.advanceTimersByTimeAsync(3000);
+    expect(await poll).toBe(1);
+    const inputs = await snapshot;
+    expect(reads.filter(([, id]) => id === count.id)).toEqual([[Command.READ, count.id], [Command.READ, count.id]]);
+    expect(inputs).toMatchObject({ capacity: 20, soc: 50 });
+    expect(battery.setControlTowers).toHaveBeenCalledWith([10, 10]);
   });
 
   async function transport(delay, status = 0) {
@@ -643,8 +1161,23 @@ describe('Energy Optimizer tile', function() {
     await Promise.all([start, stop]);
     await jest.advanceTimersByTimeAsync(30000);
     expect(conn._requestQueue).toHaveLength(0);
-    return { sent, host, battery };
+    return {
+      sent, host, battery, data,
+    };
   }
+
+  test('S12: real guarded rejection protects once, fresh normal status permits a new decision', async function() {
+    const { sent, host, data } = await transport(null, 1);
+    expect(sent).toEqual([[strategy.id, SOCStrategy.INTERNAL]]);
+    expect(host.currentStrategy).toBeNull();
+    data.set(Identifier.BATTERY_STATUS.id, [0, 0, 0, 0]);
+    optimizeStrategyWithLp.mockReturnValue({ ...plan(), chargeIntervals: [host.priceCache[0]] });
+    const tick = host.updateDeviceData();
+    await jest.advanceTimersByTimeAsync(30000);
+    await tick;
+    expect(optimizeStrategyWithLp).toHaveBeenCalledTimes(2);
+    expect(sent).toEqual([[strategy.id, SOCStrategy.INTERNAL], [strategy.id, SOCStrategy.EXTERNAL], [power.id, -500], [grid.id, 1]]);
+  });
 
   async function checkCancelled(delay) {
     const { sent, host, battery } = await transport(delay);
@@ -772,6 +1305,10 @@ describe('Energy Optimizer tile', function() {
     expect(conn.write.mock.calls).toEqual(charge);
     expect(store.get('optimizer_enabled')).toBe(true);
     await battery.disableBatteryDischarge();
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual([...charge, ...hold]);
+    jest.advanceTimersByTime(900000);
+    host.priceCache.push({ startsAt: new Date().toISOString(), total: 0.1 });
     await host.updateDeviceData();
     expect(conn.write.mock.calls).toEqual([...charge, ...hold, ...charge]);
     values.set(power, -222);
@@ -963,7 +1500,7 @@ describe('Energy Optimizer tile', function() {
     await toggle(true);
     expect(conn.write.mock.calls).toEqual(charge);
     normal.forEach(([reg, value]) => values.set(reg, value));
-    await host.executeOptimizationStrategy();
+    await host.updateDeviceData();
     conn.write.mockRejectedValueOnce(new Error('timeout'));
     await toggle(false);
     battery.conn = conn;
@@ -989,15 +1526,17 @@ describe('Energy Optimizer tile', function() {
     const { boot, conn } = fixture();
     const { toggle, host } = await boot();
     await toggle(true);
-    let resume;
-    host.collectGridPower = jest.fn().mockImplementationOnce(() => new Promise((resolve) => {
-      resume = resolve;
-    }));
+    const entered = Promise.withResolvers();
+    const reading = Promise.withResolvers();
+    host.collectGridPower = jest.fn().mockImplementationOnce(() => {
+      entered.resolve();
+      return reading.promise;
+    });
     const old = host.executeOptimizationStrategy();
-    await Promise.resolve();
+    await entered.promise;
     await toggle(false);
     await toggle(true);
-    resume(0);
+    reading.resolve(0);
     await old;
     expect(conn.write.mock.calls).toEqual([...charge, ...normal, ...charge]);
   });

@@ -1,3 +1,5 @@
+/* eslint-env jest */
+
 'use strict';
 
 // Allow requiring Homey SDK classes in plain Node tests
@@ -30,7 +32,10 @@ describe('EnergyOptimizerDevice stability hardening', () => {
     optimizer.error = jest.fn();
 
     optimizer.fetchPricesFromTibber = jest.fn(async () => {});
-    optimizer.calculateOptimalStrategy = jest.fn(async () => {});
+    optimizer.decisionInputs = async () => ({ current: () => true, soc: 50, capacity: 10 });
+    optimizer.calculateOptimalStrategy = jest.fn(async () => {
+      optimizer.currentStrategy = {};
+    });
     optimizer.executeOptimizationStrategy = jest.fn(async () => {});
 
     optimizer.collectCurrentData = jest.fn(() => new Promise((resolve) => {
@@ -115,7 +120,10 @@ describe('EnergyOptimizerDevice stability hardening', () => {
       throw new Error('Should not be called');
     });
 
-    optimizer._tibberCircuit = { failures: 3, nextAllowedAt: Date.now() + 60_000 };
+    optimizer.homey = { clock: { getTimezone: () => 'UTC' } };
+    expect(await optimizer.fetchPricesFromTibber()).toBe(false);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    global.fetch.mockClear();
     const ok = await optimizer.fetchPricesFromTibber();
     expect(ok).toBe(false);
     expect(global.fetch).toHaveBeenCalledTimes(0);
