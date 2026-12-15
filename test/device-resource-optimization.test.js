@@ -363,7 +363,7 @@ describe('EnergyOptimizerDevice resource optimization', () => {
       jest.resetModules();
       jest.doMock('homey', () => ({ Device: class {} }), { virtual: true });
 
-      const optimizerCore = require('../drivers/energy-optimizer/optimizer-core');
+      const optimizerCore = jest.requireActual('../drivers/energy-optimizer/plan-worker');
       const lpSpy = jest.spyOn(optimizerCore, 'optimizeStrategyWithLp').mockReturnValue({
         chargeIntervals: [],
         dischargeIntervals: [],
@@ -440,7 +440,7 @@ describe('EnergyOptimizerDevice resource optimization', () => {
       jest.resetModules();
       jest.doMock('homey', () => ({ Device: class {} }), { virtual: true });
 
-      const optimizerCore = require('../drivers/energy-optimizer/optimizer-core');
+      const optimizerCore = jest.requireActual('../drivers/energy-optimizer/plan-worker');
       const lpSpy = jest.spyOn(optimizerCore, 'optimizeStrategyWithLp').mockReturnValue({
         chargeIntervals: [],
         dischargeIntervals: [{ startsAt: '2024-01-15T18:00:00Z', total: 0.4, demandKWh: 0.4 }],
@@ -515,7 +515,7 @@ describe('EnergyOptimizerDevice resource optimization', () => {
       jest.resetModules();
       jest.doMock('homey', () => ({ Device: class {} }), { virtual: true });
 
-      const optimizerCore = require('../drivers/energy-optimizer/optimizer-core');
+      const optimizerCore = jest.requireActual('../drivers/energy-optimizer/plan-worker');
       const lpSpy = jest.spyOn(optimizerCore, 'optimizeStrategyWithLp').mockReturnValue(null);
 
       const EnergyOptimizerDeviceFresh = require('../drivers/energy-optimizer/device');
@@ -579,7 +579,7 @@ describe('EnergyOptimizerDevice resource optimization', () => {
       jest.resetModules();
       jest.doMock('homey', () => ({ Device: class {} }), { virtual: true });
 
-      const optimizerCore = require('../drivers/energy-optimizer/optimizer-core');
+      const optimizerCore = jest.requireActual('../drivers/energy-optimizer/plan-worker');
       const lpSpy = jest.spyOn(optimizerCore, 'optimizeStrategyWithLp').mockReturnValue(null);
 
       const EnergyOptimizerDeviceFresh = require('../drivers/energy-optimizer/device');

@@ -1,5 +1,7 @@
 'use strict';
 
+const { performance } = require('perf_hooks');
+const { solveExclusive } = require('./exclusive-plan');
 const { houseLoadWatts } = require('./house-load');
 
 const { SOLAR_FEED_IN_TARIFF_EUR_PER_KWH } = require('./constants');
@@ -254,6 +256,7 @@ function forecastHouseSignalsPerInterval(intervals, history, intervalHours = 0.2
  * @returns {Object|null} LP strategy or null if solver unavailable/failed
  */
 function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
+  const startTime = performance.now();
   const { lpSolver, logger } = options;
 
   if (!lpSolver) {
@@ -283,7 +286,10 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     return null;
   }
 
-  if (batteryCapacity <= 0 || chargePowerKW <= 0) {
+  if (![batteryCapacity, chargePowerKW, currentSoc, targetSoc, efficiencyLoss, intervalHours].every(Number.isFinite)
+    || efficiencyLoss < 0 || efficiencyLoss >= 1 || intervalHours <= 0
+    || indexedData.some((slot) => !Number.isFinite(slot.total))
+    || batteryCapacity <= 0 || chargePowerKW <= 0) {
     if (logger) logger.log('LP: Invalid battery parameters');
     return null;
   }
@@ -539,32 +545,19 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     variables[terminal].terminal = 1;
   }
 
-  // 5) Solve LP
-  let result;
+  // 5) Solve and replay the selected exclusive flows.
+  let plan;
   try {
-    result = lpSolver.Solve(model);
+    plan = solveExclusive(model, indexedData, etaCharge, options, startTime);
   } catch (error) {
-    if (logger) {
-      logger.log(`LP solver error: ${error.message}`);
-    }
+    if (logger) logger.log(`LP solver error: ${error.message}`);
     return null;
   }
-
-  // javascript-lp-solver typically returns the objective as `result.result`.
-  // Older wrappers/tests may use `result.totalCost`.
-  let objectiveValue = null;
-  if (result && Number.isFinite(result.totalCost)) {
-    objectiveValue = result.totalCost;
-  } else if (result && Number.isFinite(result.result)) {
-    objectiveValue = result.result;
-  }
-
-  if (!result || objectiveValue === null || !result.feasible) {
-    if (logger) {
-      logger.log('LP solver returned no valid solution');
-    }
+  if (!plan || !Number.isFinite(baselineCost + plan.cost)) {
+    if (logger) logger.log('LP solver returned no valid solution');
     return null;
   }
+  const { result } = plan;
 
   // 6) Interpret solution
   const chargeIntervals = [];
@@ -576,8 +569,6 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
   let totalGridChargeKWh = 0;
   let totalSolarChargeCostEur = 0;
   let totalGridChargeCostEur = 0;
-
-  const EPS = 0.01;
 
   for (let t = 0; t < num; t += 1) {
     const cVar = `c_${t}`;
@@ -591,14 +582,14 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     const discharge = discharge0 + discharge1;
 
     const totalIntervalCharge = charge + solarCharge;
-    if (totalIntervalCharge > EPS) {
+    if (totalIntervalCharge > 0) {
       totalChargeKWh += totalIntervalCharge;
       totalGridChargeKWh += charge;
       totalSolarChargeKWh += solarCharge;
 
       const plannedChargeParts = [];
 
-      if (charge > EPS) {
+      if (charge > 0) {
         const gridCostEur = charge * indexedData[t].total;
         totalGridChargeCostEur += gridCostEur;
         plannedChargeParts.push({
@@ -618,7 +609,7 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
         });
       }
 
-      if (solarCharge > EPS) {
+      if (solarCharge > 0) {
         // Legacy ledger valuation for display, not part of the import bill.
         const solarCostEur = solarCharge * SOLAR_FEED_IN_TARIFF_EUR_PER_KWH;
         totalSolarChargeCostEur += solarCostEur;
@@ -649,7 +640,7 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
       chargeIntervals.push(chargeInterval);
     }
 
-    if (discharge > EPS) {
+    if (discharge > 0) {
       totalDischargeKWh += discharge;
       const dischargeInterval = {
         ...indexedData[t],
@@ -661,10 +652,9 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     }
   }
 
-  const optimizedVariableCost = objectiveValue;
-  const optimizedTotalCost = baselineCost + optimizedVariableCost;
+  const optimizedTotalCost = baselineCost + plan.cost;
   // The solver omits zero-valued variables. Inventory drawdown is not savings.
-  const terminalEnergyKWh = result[terminal] ?? 0;
+  const terminalEnergyKWh = plan.stored;
   const equalInventory = Math.abs(terminalEnergyKWh - currentEnergyKWh) <= 1e-6;
   const importReductionEur = baselineCost - optimizedTotalCost;
   const equalInventorySavings = equalInventory ? importReductionEur : null;

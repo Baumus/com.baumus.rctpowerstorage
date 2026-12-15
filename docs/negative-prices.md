@@ -1,10 +1,10 @@
 # Negative import prices: one-slot counterexample (#18)
 
 Base: e509e31. Run `npm test -- --runInBand test/negative-prices.test.js`.
-This characterizes the current bundled LP and mode decision, not desired behavior.
+The counterexample below describes the **old relaxation**, not the published plan after #42.
 No terminal constraint, mocked solution, hardware or tariff service is needed.
 
-## One quarter-hour
+## Original failure: one quarter-hour
 
 Start and target: 10/10 kWh, reserve 2 kWh. At 4 kW in either direction
 the AC budget is 1 kWh per direction. Constant household demand is also
@@ -29,29 +29,82 @@ the AC budget is 1 kWh per direction. Constant household demand is also
 At −0.05 EUR/kWh and 10% loss per leg the same construction gives
 D = 0.81 kWh and import 1.19 kWh. These are offline scenarios only.
 
-## Proposed correction (not implemented)
+## Exclusive dispatch (#42)
 
-For each conflict, branch on zero total charge (grid and PV) versus zero
-total discharge (both inventory sources), re-solving the whole horizon
-with existing bounds, reserve, grid limits and any terminal constraint.
-Validate all slots before publishing. Recompute inventory and the Tibber
-bill from feasible flows; never just cancel equal AC amounts, which changes
-stored energy with losses. Preserve execution guards. For this fixture the
-exclusive optimum is no battery flow. Replace the characterization with
-that expectation when implementing the fix.
+The relaxed LP is still the first solve. Accept a feasible result only after
+replaying the AC flows: grid plus PV charge and discharge from existing plus
+new inventory must never both be positive in one slot. Check finite,
+nonnegative flows, remaining power and grid caps, PV availability, demand,
+both inventories, effective reserve and ceiling, and optional terminal equality
+(1e-6 kWh tolerance for rounded LP output). Include even sub-0.01 kWh flows
+in the published intervals so that the bill and stored energy describe the
+same plan. The planner does not guarantee delivery of tiny commands.
 
-Proposed budget for up to 192 quarter-hours: at most 8 LP calls including
-the root, 500 ms wall time per plan including validation, off the Homey
-event loop with an independent timeout. Keep only a validated exclusive
-incumbent on cutoff (no optimality claim); otherwise return no plan for
-safe handback. Benchmark on target before adoption; these are design
-limits, not measured SDK guarantees.
+On conflict, set the combined charge cap or the combined discharge cap to
+zero for that slot in separate children. Re-solve the entire horizon, retaining
+earlier restrictions. With several root conflicts, first try one extra child
+disabling discharge in all conflicting slots to find an early incumbent.
+This heuristic does not remove either child from the normal search.
+Compare only validated exclusive candidates by the forecast import bill:
+baseline plus the sum of (grid charge minus both discharges) times slot price.
+Neither PV ledger values nor the solver objective enter this calculation.
+Negative prices are not disabled. Starting 0.4 kWh below the ceiling at
+−0.20 EUR/kWh buys 0.4 / 0.96 kWh; starting full in the example above
+buys only the house load, with zero savings. With a known full battery the
+existing mode decision now holds (CONSTANT) rather than seeing a false
+charge request. Unknown SoC or no plan requires handback (NORMAL).
 
-## SDK boundary
+## Budget and runtime boundary
+
+At most eight LP calls including the root and batch child, depth first.
+The synchronous core checks a monotonic 500 ms budget between calls.
+A single synchronous solve cannot be interrupted there; direct CLI timings
+can therefore exceed 500 ms. Once a feasible plan exists, avoid starting
+another solve if the longest previous call plus 10 ms would consume the
+remaining budget. There is **no optimality guarantee** on cutoff.
+
+The device service starts a one-shot Node worker for each recalculation.
+Its independent 500 ms deadline includes worker startup, input transfer,
+forecast, LP, validation and result transfer, not device input collection or
+capability writes. Timeout, worker failure or no validated result means no
+plan, not reuse of an old strategy. The parent checks the deadline even on
+message delivery; timers and worker termination are not real-time guarantees.
+A timeout can discard an incumbent that has not reached the parent.
+Clear the previous plan before solving and fence results by request identity,
+control epoch and device deletion. The existing invalid-plan path releases
+owned overrides. No device, manager or hardware callbacks cross the worker
+boundary. No solver submodule, RCT guards or lifecycle hooks changed.
 
 Planning and implementation checks (2026-12-15):
 [Homey Apps SDK, Drivers & Devices](https://apps.developer.homey.app/the-basics/devices)
-and [SDK v3, Device](https://apps-sdk-v3.developer.homey.app/Device.html).
-Device initialization belongs to the Homey lifecycle. These tests invoke
-only the planner and pure decision function, not Device.onInit, managers,
-capability writes or RCT commands.
+and [SDK v3 Device](https://apps-sdk-v3.developer.homey.app/Device.html)
+for initialization, deletion and uninitialization. Worker availability,
+memory, latency and shutdown still need verification on the target Homey;
+500 ms is a project design budget, not an SDK guarantee.
+
+## Offline evidence
+
+Node 26.14.0, pinned solver e0c0e73. Run
+`npm test -- --runInBand` and `node test/dispatch-replay.js`.
+All 35 synthetic day records and the separate quarter-hour trace matched
+627d80e exactly. No changed dispatch strings; all terminal SoCs 20%.
+Net bills: unbounded EUR 209.535585, budget-only EUR 213.749557,
+bounded EUR 216.589502; quarter-hour candidate EUR 0.411519.
+The replay exercises the pure core, not worker startup or device latency.
+These are not field results or evidence of real savings.
+
+One offline worker timing sample per case (milliseconds, rounded, including
+startup and result checks; no device API or network). Full 10 kWh battery,
+2 kWh reserve, 4 kW load and power limit, 4% losses per leg, no PV,
+constant tariffs. All 14 results were exclusive; these samples are not
+worst-case bounds. Slower hosts may hand back, especially on long horizons.
+
+| Quarter-hours | +0.20 EUR/kWh | −0.20 EUR/kWh |
+| ---: | ---: | ---: |
+| 1 | 35 | 28 |
+| 8 | 43 | 52 |
+| 24 | 48 | 76 |
+| 48 | 60 | 149 |
+| 96 | 86 | 348 |
+| 144 | 167 | 429 |
+| 192 | 278 | 329 |

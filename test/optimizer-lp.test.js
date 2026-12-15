@@ -191,18 +191,11 @@ describe('LP Optimizer Logic', () => {
     });
 
     test('successfully optimizes with valid LP solution', () => {
-      // Mock a valid LP solution
       mockLpSolver.Solve.mockReturnValue({
-        totalCost: -0.5, // Variable cost (negative means savings)
+        totalCost: -0.5, // The import bill must be recomputed, not copied.
         feasible: true,
-        c_0: 1.5,  // grid charge 1.5 kWh
-        sc_0: 0.0, // no solar charge
-        d0_1: 1.3, // discharge 1.3 kWh from existing energy
-        d1_1: 0.0,
-        s_0: 3.5,
-        s_1: 3.4,
-        e_0: 2.0,
-        e_1: 1.6,
+        c_0: 1,
+        d0_1: 0.6,
       });
 
       const indexedData = [
@@ -224,35 +217,28 @@ describe('LP Optimizer Logic', () => {
       expect(result).not.toBeNull();
       expect(result.chargeIntervals).toHaveLength(1);
       expect(result.dischargeIntervals).toHaveLength(1);
-      expect(result.totalChargeKWh).toBeCloseTo(1.5, 1);
-      expect(result.totalDischargeKWh).toBeCloseTo(1.3, 1);
-      expect(result.savings).toBeGreaterThanOrEqual(0);
+      expect(result.totalChargeKWh).toBeCloseTo(1, 1);
+      expect(result.totalDischargeKWh).toBeCloseTo(0.6, 1);
+      expect(result.economics.importReductionEur).toBeCloseTo(0.08, 6);
+      expect(result.savings).toBe(0);
 
       // Check charge interval details
       expect(result.chargeIntervals[0].index).toBe(0);
-      expect(result.chargeIntervals[0].plannedEnergyKWh).toBeCloseTo(1.5, 1);
+      expect(result.chargeIntervals[0].plannedEnergyKWh).toBeCloseTo(1, 1);
 
       // Check discharge interval details
       expect(result.dischargeIntervals[0].index).toBe(1);
-      expect(result.dischargeIntervals[0].demandKWh).toBeCloseTo(1.3, 1);
+      expect(result.dischargeIntervals[0].demandKWh).toBeCloseTo(0.6, 1);
     });
 
-    test('filters out intervals below threshold (0.01 kWh)', () => {
+    test('keeps small flows in both published intervals and accounting', function() {
       mockLpSolver.Solve.mockReturnValue({
         totalCost: -0.1,
         feasible: true,
-        c_0: 0.005, // Below threshold - should be filtered
-        c_1: 1.5,   // Above threshold - should be included
-        d0_2: 0.008, // Below threshold - should be filtered
-        d0_3: 1.2,   // Above threshold - should be included
-        s_0: 2.0,
-        s_1: 3.5,
-        s_2: 3.4,
-        s_3: 2.2,
-        e_0: 2.0,
-        e_1: 2.0,
-        e_2: 2.0,
-        e_3: 2.0,
+        c_0: 0.005,
+        c_1: 1,
+        d0_2: 0.008,
+        d0_3: 0.6,
       });
 
       const indexedData = [
@@ -274,10 +260,10 @@ describe('LP Optimizer Logic', () => {
       const result = optimizeStrategyWithLp(indexedData, params, mockHistory, { lpSolver: mockLpSolver });
 
       expect(result).not.toBeNull();
-      expect(result.chargeIntervals).toHaveLength(1); // Only c_1
-      expect(result.dischargeIntervals).toHaveLength(1); // Only d_3
-      expect(result.chargeIntervals[0].index).toBe(1);
-      expect(result.dischargeIntervals[0].index).toBe(3);
+      expect(result.chargeIntervals.map(({ index }) => index)).toEqual([0, 1]);
+      expect(result.dischargeIntervals.map(({ index }) => index)).toEqual([2, 3]);
+      expect(result.totalChargeKWh).toBeCloseTo(1.005, 6);
+      expect(result.totalDischargeKWh).toBeCloseTo(0.608, 6);
     });
 
     test('builds solar-dominated planned charging details from LP result', () => {
@@ -286,13 +272,7 @@ describe('LP Optimizer Logic', () => {
         feasible: true,
         sc_0: 0.6,
         c_1: 0.4,
-        d1_2: 0.8,
-        s_0: 2.54,
-        s_1: 2.90,
-        s_2: 2.01,
-        e_0: 2.0,
-        e_1: 2.0,
-        e_2: 2.0,
+        d1_2: 0.7,
       });
 
       const indexedData = [
@@ -310,7 +290,8 @@ describe('LP Optimizer Logic', () => {
         efficiencyLoss: 0.1,
       };
 
-      const result = optimizeStrategyWithLp(indexedData, params, mockHistory, { lpSolver: mockLpSolver });
+      const history = { ...mockHistory, productionHistory: { 40: [6000] } };
+      const result = optimizeStrategyWithLp(indexedData, params, history, { lpSolver: mockLpSolver });
 
       expect(result).not.toBeNull();
       expect(result.chargeIntervals).toHaveLength(2);
@@ -557,8 +538,8 @@ describe('LP Optimizer Logic', () => {
       mockLpSolver.Solve.mockReturnValue({
         totalCost: 0,
         feasible: true,
-        c_0: 2.0,
-        s_0: 4.0,
+        c_0: 1.0,
+        s_0: 2.5,
       });
 
       const indexedData = [
@@ -610,14 +591,10 @@ describe('LP Optimizer Logic', () => {
 
     test('optimizeStrategyWithLp handles large number of intervals', () => {
       mockLpSolver.Solve.mockReturnValue({
-        totalCost: -5.0,
+        totalCost: 0,
         feasible: true,
-        ...Object.fromEntries(
-          Array.from({ length: 96 }, (_, i) => [`c_${i}`, i % 2 === 0 ? 1.0 : 0]),
-        ),
-        ...Object.fromEntries(
-          Array.from({ length: 96 }, (_, i) => [`s_${i}`, 5.0 + i * 0.01]),
-        ),
+        c_0: 1,
+        d1_95: 0.7,
       });
 
       // Full day of 15-minute intervals
