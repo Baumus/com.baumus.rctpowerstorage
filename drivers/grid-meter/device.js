@@ -7,23 +7,28 @@ const { Identifier } = require('../../lib/rctjavalib/datagram');
 module.exports = class MyDevice extends RCTDevice {
 
   async onInit() {
+    const lifecycle = this.beginLifecycle();
     this.log('Grid Meter Device has been initialized');
     
     // Initialize meter_power capabilities if missing
     if (!this.hasCapability('meter_power.imported')) {
       await this.addCapability('meter_power.imported');
+      if (this.lifecycle !== lifecycle) return;
       await this.setCapabilityValue('meter_power.imported', 0);
+      if (this.lifecycle !== lifecycle) return;
     }
     if (!this.hasCapability('meter_power.exported')) {
       await this.addCapability('meter_power.exported');
+      if (this.lifecycle !== lifecycle) return;
       await this.setCapabilityValue('meter_power.exported', 0);
+      if (this.lifecycle !== lifecycle) return;
     }
     
     // Initialize energy tracking
     this._lastUpdate = Date.now();
     this._lastGridPower = 0;
     
-    await super.onInit();
+    await super.onInit(lifecycle);
   }
 
   async onAdded() {
@@ -48,6 +53,7 @@ module.exports = class MyDevice extends RCTDevice {
     this.powerSample = null;
     if (this.deleted) return;
     const ok = await this.ensureConnection();
+    if (this.powerPoll !== poll) return;
     if (!ok) {
       this.log('Connection failed, skipping update');
       return;
@@ -61,10 +67,12 @@ module.exports = class MyDevice extends RCTDevice {
       // Grid power (positive = importing from grid, negative = exporting to grid)
       const connection = this.conn;
       const gridPower = await connection.queryFloat32(Identifier.TOTAL_GRID_POWER_W);
+      if (this.powerPoll !== poll) return;
       const received = acquiredAt(connection, Identifier.TOTAL_GRID_POWER_W, gridPower);
       
       // Update instantaneous power
       await this.setCapabilityValue('measure_power', Math.round(gridPower));
+      if (this.powerPoll !== poll) return;
 
       // Calculate cumulative energy separately for import and export
       if (timeDeltaHours > 0) {
@@ -76,12 +84,14 @@ module.exports = class MyDevice extends RCTDevice {
           const currentImported = this.getCapabilityValue('meter_power.imported') || 0;
           const newImported = currentImported + energyDelta;
           await this.setCapabilityValue('meter_power.imported', newImported);
+          if (this.powerPoll !== poll) return;
           this.log(`Grid import: ${energyDelta.toFixed(3)} kWh, Total imported: ${newImported.toFixed(2)} kWh`);
         } else if (avgPower < 0) {
           // Exporting to grid
           const currentExported = this.getCapabilityValue('meter_power.exported') || 0;
           const newExported = currentExported + energyDelta;
           await this.setCapabilityValue('meter_power.exported', newExported);
+          if (this.powerPoll !== poll) return;
           this.log(`Grid export: ${energyDelta.toFixed(3)} kWh, Total exported: ${newExported.toFixed(2)} kWh`);
         }
       }
@@ -93,7 +103,8 @@ module.exports = class MyDevice extends RCTDevice {
       recordPower(this, poll, Math.round(gridPower), received);
       this.setAvailable();
     } catch (error) {
-      if (this.powerPoll === poll) this.powerSample = null;
+      if (this.powerPoll !== poll) return;
+      this.powerSample = null;
       this.log('Error updating device:', error);
       if (this.conn) {
         try {

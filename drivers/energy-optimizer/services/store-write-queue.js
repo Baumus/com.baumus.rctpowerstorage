@@ -13,7 +13,7 @@ let scheduleStoreFlush;
 let flushStoreWrites;
 
 function queueStoreValue(host, key, value, { immediate = false } = {}) {
-  if (!host) return Promise.resolve();
+  if (!host || host.deleted) return Promise.resolve();
 
   if (!host._pendingStoreWrites) host._pendingStoreWrites = new Map();
   host._pendingStoreWrites.set(key, value);
@@ -27,11 +27,13 @@ function queueStoreValue(host, key, value, { immediate = false } = {}) {
 }
 
 scheduleStoreFlush = function scheduleStoreFlush(host) {
-  if (!host) return;
+  if (!host || host.deleted) return;
   if (host._storeWriteTimer) return;
 
   const delayMs = host._storeWriteDelayMs || 2000;
+  const { lifecycle } = host;
   host._storeWriteTimer = setTimeout(() => {
+    if (lifecycle !== host.lifecycle || host.deleted) return;
     host._storeWriteTimer = null;
     flushStoreWrites(host).catch((error) => {
       if (typeof host.error === 'function') host.error('Error flushing queued store writes:', error);
@@ -51,6 +53,7 @@ flushStoreWrites = async function flushStoreWrites(host) {
   if (!entries.length) return;
   host._pendingStoreWrites.clear();
 
+  const { lifecycle } = host;
   const failed = [];
   await Promise.all(entries.map(async ([storeKey, storeValue]) => {
     try {
@@ -63,7 +66,7 @@ flushStoreWrites = async function flushStoreWrites(host) {
     }
   }));
 
-  if (failed.length) {
+  if (failed.length && lifecycle === host.lifecycle && !host.deleted) {
     failed.forEach(([storeKey, storeValue, error]) => {
       if (typeof host.error === 'function') host.error(`Failed to persist store key "${storeKey}":`, error);
       host._pendingStoreWrites.set(storeKey, storeValue);

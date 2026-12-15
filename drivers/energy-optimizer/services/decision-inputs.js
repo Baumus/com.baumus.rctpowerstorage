@@ -7,16 +7,22 @@ const MAX_AGE = 10000;
 
 async function readDecisionInputs(host) {
   const started = Date.now();
+  const { lifecycle } = host;
   const sources = [];
-  const current = () => Date.now() >= started && Date.now() < started + MAX_AGE
-    && sources.every(({ device, conn, socket }) => !device.deleted && device.conn === conn
+  const current = () => lifecycle === host.lifecycle && !host.deleted && Date.now() >= started && Date.now() < started + MAX_AGE
+    && sources.every(({
+      device, conn, socket, life,
+    }) => !device.deleted && life === device.lifecycle && device.conn === conn
       && conn.conn === socket && !socket?.destroyed);
 
   async function source(driver, setting) {
     const device = host.getDeviceById(driver, host.getSetting(setting));
+    const life = device.lifecycle;
     await device.ensureConnection({ throwOnError: true });
     const { conn } = device;
-    sources.push({ device, conn, socket: conn.conn });
+    sources.push({
+      device, life, conn, socket: conn.conn,
+    });
     return async (register) => {
       // Pinned Connection: evict only after older FIFO jobs have cached their replies.
       // _queryNow decodes register.type without queuing again or using status mode.

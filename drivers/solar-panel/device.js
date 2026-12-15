@@ -10,21 +10,24 @@ module.exports = class MyDevice extends RCTDevice {
    * onInit is called when the device is initialized.
    */
   async onInit() {
+    const lifecycle = this.beginLifecycle();
     this.log('MyDevice has been initialized');
 
     // Initialize meter_power if it doesn't exist (cumulative energy in kWh)
     if (!this.hasCapability('meter_power')) {
       await this.addCapability('meter_power');
+      if (this.lifecycle !== lifecycle) return;
     }
     if (this.getCapabilityValue('meter_power') === null) {
       await this.setCapabilityValue('meter_power', 0);
+      if (this.lifecycle !== lifecycle) return;
     }
 
     // Store last update time for energy calculation
     this._lastUpdateTime = Date.now();
     this._lastPower = 0;
 
-    await super.onInit();
+    await super.onInit(lifecycle);
   }
 
   /**
@@ -68,6 +71,7 @@ module.exports = class MyDevice extends RCTDevice {
     this.powerSample = null;
     if (this.deleted) return;
     const ok = await this.ensureConnection();
+    if (this.powerPoll !== poll) return;
     if (!ok) {
       this.log('Connection failed, skipping update');
       return;
@@ -76,8 +80,10 @@ module.exports = class MyDevice extends RCTDevice {
     try {
       const connection = this.conn;
       const solarpowera = await connection.queryFloat32(Identifier.SOLAR_GEN_A_POWER_W);
+      if (this.powerPoll !== poll) return;
       const received = acquiredAt(connection, Identifier.SOLAR_GEN_A_POWER_W, solarpowera);
       const solarpowerb = await this.conn.queryFloat32(Identifier.SOLAR_GEN_B_POWER_W);
+      if (this.powerPoll !== poll) return;
       const receivedB = acquiredAt(this.conn, Identifier.SOLAR_GEN_B_POWER_W, solarpowerb);
       const solarpower = solarpowera + solarpowerb;
 
@@ -95,6 +101,7 @@ module.exports = class MyDevice extends RCTDevice {
         const currentMeterValue = this.getCapabilityValue('meter_power') || 0;
         const newMeterValue = currentMeterValue + energyDelta;
         await this.setCapabilityValue('meter_power', newMeterValue);
+        if (this.powerPoll !== poll) return;
         this.log(`Energy generated: ${energyDelta.toFixed(4)} kWh, Total: ${newMeterValue.toFixed(3)} kWh`);
       }
 
@@ -105,12 +112,14 @@ module.exports = class MyDevice extends RCTDevice {
       // Update instantaneous power (must be positive when generating)
       if (this.getCapabilityValue('measure_power') !== solarpower) {
         await this.setCapabilityValue('measure_power', solarpower);
+        if (this.powerPoll !== poll) return;
       }
 
       recordPower(this, poll, solarpower, received, receivedB);
       this.setAvailable();
     } catch (error) {
-      if (this.powerPoll === poll) this.powerSample = null;
+      if (this.powerPoll !== poll) return;
+      this.powerSample = null;
       this.log('Error updating device:', error);
       if (this.conn) {
         try {

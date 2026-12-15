@@ -129,7 +129,9 @@ function fixture() {
       await listeners.onoff(value);
       caps.onoff = value;
     };
-    return { host, toggle, caps };
+    return {
+      host, toggle, caps, listener: listeners.onoff,
+    };
   }
   return {
     boot, battery, conn, values, store, settings,
@@ -155,6 +157,74 @@ describe('Energy Optimizer tile', function() {
 
   afterEach(function() {
     return jest.useRealTimers();
+  });
+
+  test('uninit during startup fences late prices, callbacks and poll creation', async function() {
+    const { boot, conn, store } = fixture();
+    const { host, listener } = await boot();
+    const waiting = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    host.fetchPricesFromTibber.mockImplementationOnce(() => {
+      entered.resolve();
+      return waiting.promise;
+    });
+    store.set('optimizer_enabled', true);
+    const old = host.onInit();
+    await entered.promise;
+    await host.onUninit();
+    store.set('optimizer_enabled', false);
+    await host.onInit();
+    waiting.resolve(true);
+    await old;
+    await listener(true);
+    expect(host.startPolling).toHaveBeenCalledTimes(2);
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(store.get('optimizer_enabled')).toBe(false);
+  });
+
+  async function checkInterruptedFlow(outcome) {
+    const { battery, conn } = fixture();
+    conn.writeMode = async () => ({ outcome, verified: outcome === 'partial' ? 1 : 0 });
+    await expect(battery.enableGridCharging()).rejects.toThrow(outcome);
+    expect(battery.setCapSOCStrategy).not.toHaveBeenCalled();
+  }
+
+  test('Flow never acknowledges partial transport result', checkInterruptedFlow.bind(null, 'partial'));
+  test('Flow never acknowledges cancelled transport result', checkInterruptedFlow.bind(null, 'cancelled'));
+
+  test('late verification after socket replacement cannot close or report on the new socket', async function() {
+    const { battery, conn } = fixture();
+    conn.conn = {};
+    conn.close = jest.fn();
+    conn.write.mockImplementationOnce(async () => {
+      conn.conn = {};
+    });
+    await expect(battery.enableGridCharging()).rejects.toThrow();
+    expect(conn.write.mock.calls).toEqual(charge.slice(0, 1));
+    expect(battery.setCapSOCStrategy).not.toHaveBeenCalled();
+    expect(conn.close).not.toHaveBeenCalled();
+  });
+
+  test('late Flow verification and queued Flow cannot cross battery teardown', async function() {
+    const { battery, conn } = fixture();
+    const entered = Promise.withResolvers();
+    const reply = Promise.withResolvers();
+    conn.write.mockImplementationOnce(() => {
+      entered.resolve();
+      return reply.promise;
+    });
+    const first = battery.enableGridCharging();
+    const queued = battery.disableBatteryDischarge();
+    await entered.promise;
+    await battery.onUninit();
+    battery.deleted = false;
+    battery.conn = conn;
+    reply.resolve();
+    const results = await Promise.allSettled([first, queued]);
+    expect(results.map((result) => result.status)).toEqual(['rejected', 'rejected']);
+    expect(conn.write.mock.calls).toEqual(charge.slice(0, 1));
+    expect(battery.setCapSOCStrategy).not.toHaveBeenCalled();
+    expect(battery.conn).toBe(conn);
   });
 
   async function running() {
@@ -1136,6 +1206,7 @@ describe('Energy Optimizer tile', function() {
       await wait();
       conn.conn = socket;
     };
+    const { toggle, host } = await boot();
     conn._receive = async ({ expect: { id } }) => {
       if (delay === 'unknown' && sent.length === 1 && id === strategy.id) await wait();
       if (['queue', 'blocked'].includes(delay) && id === grid.id) conn.query(Identifier.BATTERY_TOWER_2_SOC);
@@ -1145,6 +1216,7 @@ describe('Energy Optimizer tile', function() {
         return new Datagram(Command.RESPONSE, id, [63, 0, 0, 0]);
       }
       if (id === Identifier.BATTERY_STATUS.id) {
+        if (delay === 'uninit') await host.onUninit();
         if (delay === 'stop') await new Promise((resolve) => setTimeout(resolve, 500));
         if (delay === 'status') await wait();
         if (delay === 'prefix' && sent.length === 1) await wait();
@@ -1153,7 +1225,6 @@ describe('Energy Optimizer tile', function() {
       }
       return new Datagram(Command.RESPONSE, id, data.get(id));
     };
-    const { toggle, host } = await boot();
     const start = toggle(true);
     await jest.advanceTimersByTimeAsync(100);
     const stop = delay === 'stop' ? toggle(false) : null;
@@ -1162,9 +1233,34 @@ describe('Energy Optimizer tile', function() {
     await jest.advanceTimersByTimeAsync(30000);
     expect(conn._requestQueue).toHaveLength(0);
     return {
-      sent, host, battery, data,
+      boot, sent, host, battery, data,
     };
   }
+
+  test('process loss: restart during calibration never replays the prior charge', async function() {
+    const { boot, sent, data } = await transport(null);
+    expect(sent).toHaveLength(3);
+    // No shutdown hooks; lose timers, retain the Homey journal and register state.
+    jest.clearAllTimers();
+    sent.length = 0;
+    data.set(Identifier.BATTERY_STATUS.id, [0, 0, 0, 8]);
+    const restart = boot();
+    await jest.advanceTimersByTimeAsync(30000);
+    const { host, caps } = await restart;
+    expect(sent).toEqual([[strategy.id, SOCStrategy.INTERNAL]]);
+    expect(caps.optimizer_status).not.toBe('status.active');
+    expect(host.lastBatteryMode).not.toBe('CHARGE');
+  });
+
+  async function checkStatusTeardown(status) {
+    const { sent, host } = await transport('uninit', status);
+    expect(sent).toEqual(status ? [[strategy.id, SOCStrategy.INTERNAL]] : []);
+    expect(host.lastBatteryMode).toBeNull();
+    expect(host.currentStrategy).toBeNull();
+  }
+
+  test('uninit during normal status cancels ordinary writes', checkStatusTeardown.bind(null, 0));
+  test('uninit during calibration preserves INTERNAL', checkStatusTeardown.bind(null, 8));
 
   test('S12: real guarded rejection protects once, fresh normal status permits a new decision', async function() {
     const { sent, host, data } = await transport(null, 1);
