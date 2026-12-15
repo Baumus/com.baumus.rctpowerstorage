@@ -462,7 +462,7 @@ describe('EnergyOptimizerDevice battery tracking integration', () => {
     });
 
     optimizer.priceCache = [
-      { startsAt: '2024-01-15T12:00:00Z', total: 0.30 },
+      { startsAt: '2024-01-15T11:45:00Z', total: 0.30 },
     ];
     optimizer.batteryChargeLog = [
       {

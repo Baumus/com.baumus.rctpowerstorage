@@ -58,8 +58,7 @@ function getRealizedSavingsForDischarge(entry) {
   }
 
   const dischargedKWh = Math.abs(entry.totalKWh || 0);
-  const avgBatteryPrice = Number(entry.avgBatteryPrice || 0);
-  const gridPrice = Number(entry.gridPrice || 0);
+  const { avgBatteryPrice, gridPrice } = entry;
   const result = calculateDischargeProfit(dischargedKWh, avgBatteryPrice, gridPrice);
   return result.worthIt ? result.profit : 0;
 }
@@ -78,8 +77,9 @@ function updateSavingsHistoryWithEntry(history, entry) {
 
   nextHistory[dayKey] = {
     dayKey,
-    realizedSavingsEur: roundCurrency((previous.realizedSavingsEur || 0) + realizedSavingsEur),
-    dischargedKWh: roundCurrency((previous.dischargedKWh || 0) + dischargedKWh),
+    // Persist fractional increments across readings; round only the display summary.
+    realizedSavingsEur: Number(previous.realizedSavingsEur || 0) + realizedSavingsEur,
+    dischargedKWh: Number(previous.dischargedKWh || 0) + dischargedKWh,
     eventCount: (previous.eventCount || 0) + 1,
     updatedAt: entry.timestamp || new Date().toISOString(),
   };
