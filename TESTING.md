@@ -589,6 +589,11 @@ capability (its value may be unchanged or persisted). Evict each tower's cached
 register before reading. Use the same capacity-weighted, whole-percent scale
 as the battery display; both readings are required for two towers. The sample
 must be less than 10 seconds old from request start, including queue time.
+The per-request builder checks validity at serialization in pinned Connection
+9d61233, after status, queue and reconnect waits. Recheck this synchronous
+bytes-to-socket boundary on pin changes. Verification reads and protective
+INTERNAL remain unconditional. Cancellation preserves only verified writes
+for ownership-checked handback; it cannot recall bytes accepted by TCP.
 A timeout, missing or invalid reading means NORMAL. No sample is reused for
 the next dispatch.
 

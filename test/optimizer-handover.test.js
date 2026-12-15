@@ -13,6 +13,10 @@ const Optimizer = require('../drivers/energy-optimizer/device');
 const Battery = require('../drivers/rct-power-storage-dc/device');
 const { Identifier, SOCStrategy } = require('../lib/rctjavalib/datagram');
 
+const Connection = require('../lib/rctjavalib/connection');
+const Parser = require('../lib/rctjavalib/parse');
+const { Command, Datagram } = require('../lib/rctjavalib/datagram');
+
 const strategy = Identifier.POWER_MNG_SOC_STRATEGY;
 const power = Identifier.POWER_MNG_BATTERY_POWER_EXTERN_W;
 const grid = Identifier.POWER_MNG_USE_GRID_POWER_ENABLE;
@@ -216,6 +220,101 @@ describe('Energy Optimizer tile', function() {
     await toggle(true);
     expect(host.lastBatteryMode).toBe('NORMAL');
     expect(conn.write).not.toHaveBeenCalled();
+  });
+
+  async function transport(delay, status = 0) {
+    const { boot, battery } = fixture();
+    const conn = new Connection('offline', 0, 0);
+    battery.conn = conn;
+    const parser = new Parser();
+    const sent = [];
+    const data = new Map([
+      [strategy.id, [SOCStrategy.SCHEDULE]], [power.id, [66, 240, 0, 0]],
+      [grid.id, [0]], [Identifier.BATTERY_TOWER_1_SOC.id, [63, 0, 0, 0]],
+      [Identifier.BATTERY_STATUS.id, [0, 0, 0, status]],
+    ]);
+    const socket = {
+      write(bytes, done) {
+        parser.buffer = bytes;
+        const { datagram } = parser.parse();
+        if (datagram.cmd === Command.WRITE) {
+          data.set(datagram.id, datagram.data);
+          sent.push([datagram.id, datagram[datagram.id === power.id ? 'float32' : 'uint8']()]);
+        }
+        done();
+      },
+    };
+    conn.conn = socket;
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 10000));
+    conn.connect = async () => {
+      await wait();
+      conn.conn = socket;
+    };
+    conn._receive = async ({ expect: { id } }) => {
+      if (id === Identifier.BATTERY_STATUS.id) {
+        if (delay === 'stop') await new Promise((resolve) => setTimeout(resolve, 500));
+        if (delay === 'status') await wait();
+        if (delay === 'queue') conn._enqueueRequest(wait);
+        if (delay === 'connect') conn.conn = null;
+        if (delay !== 'prefix') delay = null;
+      }
+      if (delay === 'prefix' && sent.length === 1 && id === strategy.id) {
+        conn.cache.entries.delete(Identifier.BATTERY_STATUS.id);
+        delay = 'queue';
+      }
+      return new Datagram(Command.RESPONSE, id, data.get(id));
+    };
+    const { toggle, host } = await boot();
+    const start = toggle(true);
+    await jest.advanceTimersByTimeAsync(100);
+    const stop = delay === 'stop' ? toggle(false) : null;
+    await jest.advanceTimersByTimeAsync(30000);
+    await Promise.all([start, stop]);
+    await jest.advanceTimersByTimeAsync(30000);
+    expect(conn._requestQueue).toHaveLength(0);
+    return { sent, host, battery };
+  }
+
+  async function checkCancelled(delay) {
+    const { sent, host, battery } = await transport(delay);
+    expect(sent).toEqual([]);
+    expect(host.lastBatteryMode).toBe(delay === 'stop' ? null : 'NORMAL');
+    expect(host.controlledId).toBeNull();
+    expect(battery.getStoreValue('optimizer_override')).toBeUndefined();
+  }
+
+  test('no expired socket write after status wait', async function() {
+    await checkCancelled('status');
+  });
+
+  test('no expired socket write after queue wait', async function() {
+    await checkCancelled('queue');
+  });
+
+  test('no expired socket write after reconnect', async function() {
+    await checkCancelled('connect');
+  });
+
+  test('OFF during status wait cancels even a fresh socket write', async function() {
+    await checkCancelled('stop');
+  });
+
+  test('fresh socket writes complete', async function() {
+    const { sent } = await transport();
+    expect(sent).toEqual(charge.map(([reg, value]) => [reg.id, Number(value)]));
+  });
+
+  test('expiry after verified prefix restores defaults', async function() {
+    const { sent, host, battery } = await transport('prefix');
+    expect(sent).toEqual([[strategy.id, SOCStrategy.EXTERNAL],
+      ...normal.map(([reg, value]) => [reg.id, Number(value)])]);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+    expect(battery.getStoreValue('optimizer_override')).toBeUndefined();
+  });
+
+  test('expired override never blocks protective INTERNAL', async function() {
+    const { sent } = await transport('status', 1);
+    expect(sent).toEqual([[strategy.id, SOCStrategy.INTERNAL]]);
   });
 
   test('failed target handback stays pending until verified', async function() {

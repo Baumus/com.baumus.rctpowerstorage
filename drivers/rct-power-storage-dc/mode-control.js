@@ -1,6 +1,6 @@
 'use strict';
 
-const { Identifier, SOCStrategy } = require('../../lib/rctjavalib/datagram');
+const { Command, Identifier, SOCStrategy } = require('../../lib/rctjavalib/datagram');
 
 const KEY = 'optimizer_override';
 const registers = [
@@ -55,6 +55,38 @@ async function warn(device, error) {
   throw error;
 }
 
+// Pin 9d61233: send() consumes bytes() synchronously just before socket.write,
+// after any reconnect. Keep queue, status queries and socket on the real pool
+// entry. Only this write's receiver sees the guarded builder, never other jobs.
+async function writeOverride(conn, register, value, current) {
+  const request = Object.create(conn);
+  const cancelled = new Error('Override no longer current');
+  let guarded = false;
+  request.query = (...args) => conn.query(...args);
+  request._enqueueRequest = (job) => conn._enqueueRequest(job);
+  request.send = (builder) => conn.send(builder);
+  request.builder = {
+    build(frame) {
+      // Verification reads and the library's protective INTERNAL are unconditional.
+      guarded = frame.cmd === Command.WRITE
+        && !(frame.id === registers[0].id && frame.data[0] === SOCStrategy.INTERNAL);
+      conn.builder.build(frame);
+    },
+    bytes() {
+      const bytes = conn.builder.bytes();
+      if (guarded && !current()) throw cancelled;
+      return bytes;
+    },
+  };
+  try {
+    await request.write(register, value);
+    return true;
+  } catch (error) {
+    if (error === cancelled) return false;
+    throw error;
+  }
+}
+
 function apply(device, operation, control) {
   return enqueue(device, async () => {
     if (!control) {
@@ -62,7 +94,9 @@ function apply(device, operation, control) {
       await clear(device);
       return operation();
     }
-    const { owner, current, override } = control;
+    const { owner, override } = control;
+    let cancelled = false;
+    const current = () => !cancelled && control.current();
     if (!current()) return false;
     let expected;
     let started = false;
@@ -79,7 +113,14 @@ function apply(device, operation, control) {
     };
     const write = async (register, value) => {
       if (!current()) return;
-      await device.conn.write(register, value);
+      if (override) {
+        if (!await writeOverride(device.conn, register, value, current)) {
+          cancelled = true;
+          return;
+        }
+      } else {
+        await device.conn.write(register, value);
+      }
       wrote = true;
       if (override) {
         const index = registers.indexOf(register);
