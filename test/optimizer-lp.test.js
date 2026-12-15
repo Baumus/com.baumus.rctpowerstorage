@@ -1,3 +1,5 @@
+/* eslint-env jest */
+
 'use strict';
 
 const { optimizeStrategyWithLp, forecastHouseSignalsPerInterval } = require('../drivers/energy-optimizer/optimizer-core');
@@ -377,7 +379,7 @@ describe('LP Optimizer Logic', () => {
       )).toBe(true);
     });
 
-    test('prices both discharge sources at avoided import despite legacy parameters', () => {
+    test('prices both discharge sources at avoided import despite legacy parameters', function() {
       mockLpSolver.Solve.mockReturnValue({ totalCost: 0, feasible: true });
 
       const indexedData = [

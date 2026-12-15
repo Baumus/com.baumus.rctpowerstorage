@@ -1,3 +1,5 @@
+/* eslint-env jest */
+
 'use strict';
 
 const {
@@ -250,7 +252,7 @@ describe('strategy-execution-core', () => {
         expect(result.reason).toContain('exporting');
       });
 
-      it('should reserve headroom with CONSTANT when future planned grid charging is at negative import prices and there is no active export', () => {
+      it('should reserve headroom with CONSTANT when future planned grid charging is at negative import prices and there is no active export', function() {
         const priceCache = createPriceCache();
         priceCache[52].total = -0.05;
         priceCache[53].total = -0.06;
@@ -312,7 +314,7 @@ describe('strategy-execution-core', () => {
         expect(result.reason).toContain('exporting');
       });
 
-      it('should keep normal solar behavior when future grid charge is positive but below the legacy tariff', () => {
+      it('should keep normal solar behavior when future grid charge is positive but below the legacy tariff', function() {
         const priceCache = createPriceCache();
         priceCache[52].total = 0.05;
         const strategy = {

@@ -359,7 +359,7 @@ describe('EnergyOptimizerDevice resource optimization', () => {
       expect(optimizer.debug.mock.calls.some((call) => String(call[0]).includes('🌅 Forcing strategy recalc'))).toBe(true);
     });
 
-    it('passes the reserve to LP but keeps inventory cost in batteryStatus only', async () => {
+    it('passes the reserve to LP but keeps inventory cost in batteryStatus only', async function() {
       jest.resetModules();
       jest.doMock('homey', () => ({ Device: class {} }), { virtual: true });
 
