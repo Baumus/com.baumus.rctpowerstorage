@@ -76,9 +76,27 @@ function session(host) {
   return host.priceSession;
 }
 
+function project(host, run, state) {
+  // Keep the entire merge in recovery. Do not feed disjoint optional
+  // tomorrow slots into the solver before the daily fetch hour.
+  const gap = state.cache.findIndex((entry, i) => Date.parse(entry.startsAt)
+    !== state.start + i * INTERVAL_MINUTES * 60000);
+  host.priceCache = state.complete && gap >= 0 ? state.cache.slice(0, gap) : state.cache;
+  run.hiddenFrom = state.complete && gap >= 0 ? Date.parse(state.cache[gap].startsAt) : null;
+}
+
 function coverage(host) {
   if (!host.priceSession && !host.refreshPriceSettings) return null;
-  return session(host).recovery.inspect(Date.now());
+  const run = session(host);
+  const state = run.recovery.inspect(Date.now());
+  // A poll can skip the entire gap. Reveal the retained suffix without
+  // changing indexes of a still-current projection on every control check.
+  if (state.complete && run.hiddenFrom != null && state.start >= run.hiddenFrom) {
+    project(host, run, state);
+    run.degraded = true;
+    run.recoveredSlot = state.start;
+  }
+  return state;
 }
 
 async function fetchPricesFromTibber(host) {
@@ -105,11 +123,7 @@ async function fetchPricesFromTibber(host) {
   }
   if (host.controlStopped || host.deleted || host.priceSession !== run || session(host) !== run) return false;
   const state = run.recovery.inspect(Date.now());
-  // Keep the entire merge in recovery. Do not feed disjoint optional
-  // tomorrow slots into the solver before the daily fetch hour.
-  const gap = state.cache.findIndex((entry, i) => Date.parse(entry.startsAt)
-    !== state.start + i * INTERVAL_MINUTES * 60000);
-  host.priceCache = state.complete && gap >= 0 ? state.cache.slice(0, gap) : state.cache;
+  project(host, run, state);
   return state.complete;
 }
 

@@ -4,6 +4,7 @@
 
 jest.mock('homey', () => ({ Device: class {} }), { virtual: true });
 
+const { coverage } = require('../drivers/energy-optimizer/services/tibber-prices');
 const Optimizer = require('../drivers/energy-optimizer/device');
 
 function entries(start, count) {
@@ -164,6 +165,26 @@ describe('Tibber recovery through optimizer ticks', function() {
     expect(host.calculateOptimalStrategy).not.toHaveBeenCalled();
     expect(host.executeOptimizationStrategy).not.toHaveBeenCalled();
     expect(host.error).not.toHaveBeenCalled();
+  });
+
+  test('R-001: elapsed optional gap republishes 94 slots without a fetch or dispatch', async function() {
+    const host = fixture();
+    const today = entries(Date.now(), 37);
+    const tomorrow = entries(Date.parse('2026-01-15T23:00:00Z'), 96);
+    host._fetchWithRetry.mockResolvedValueOnce(response(today, tomorrow.slice(1)));
+    expect(await host.fetchPricesFromTibber()).toBe(true);
+    expect(host.priceCache).toEqual(today);
+    jest.setSystemTime(new Date('2026-01-15T23:30:00Z'));
+    const state = coverage(host);
+    expect(state).toMatchObject({ complete: true, fetchDue: false });
+    expect(state.cache).toHaveLength(94);
+    expect(host.priceCache).toHaveLength(94);
+    expect(host.priceCache).toEqual(tomorrow.slice(2));
+    await host.updateDeviceData();
+    await host.updateDeviceData();
+    expect(host._fetchWithRetry).toHaveBeenCalledTimes(1);
+    expect(host.calculateOptimalStrategy).not.toHaveBeenCalled();
+    expect(host.executeOptimizationStrategy).not.toHaveBeenCalled();
   });
 
   test('optional slots behind a gap stay out of planning but survive the next merge', async function() {

@@ -2,7 +2,15 @@
 
 'use strict';
 
-jest.mock('homey', () => ({ Device: class {} }), { virtual: true });
+jest.mock('homey', () => ({
+  Device: class {
+
+    async setUnavailable(message) {
+      this.unavailableReason = message;
+    }
+
+  },
+}), { virtual: true });
 jest.mock('../drivers/energy-optimizer/optimizer-core', () => ({
   ...jest.requireActual('../drivers/energy-optimizer/optimizer-core'),
   optimizeStrategyWithLp: jest.fn(),
@@ -144,6 +152,120 @@ describe('Energy Optimizer tile', function() {
 
   afterEach(function() {
     return jest.useRealTimers();
+  });
+
+  async function repairToken(duringStop) {
+    const { boot, settings, conn } = fixture();
+    const { host, toggle } = await boot();
+    delete host.validateConfiguration;
+    delete host.fetchPricesFromTibber;
+    delete host.setUnavailable;
+    jest.spyOn(host, 'setUnavailable');
+    host.getAvailable = () => !host.unavailableReason;
+    host.setAvailable = jest.fn(async () => {
+      host.unavailableReason = null;
+    });
+    host.homey.clock = { getTimezone: () => 'Europe/Berlin' };
+    settings.tibber_home_id = 'home';
+    const today = Array.from({ length: 120 }, (_, i) => ({
+      startsAt: new Date(Date.now() + i * 900000).toISOString(),
+      total: 0.1,
+    }));
+    const home = { id: 'home', currentSubscription: { priceInfo: { today } } };
+    host._fetchWithRetry = jest.fn(async () => ({
+      ok: true, json: async () => ({ data: { viewer: { homes: [home] } } }),
+    }));
+    await toggle(true);
+    expect(host.setUnavailable).toHaveBeenCalledWith('error.missing_token');
+    expect(host.getAvailable()).toBe(false);
+    if (duringStop) host.saveHistoricalData.mockImplementationOnce(() => duringStop(host));
+    await host.onSettings({ changedKeys: ['tibber_token'], newSettings: { tibber_token: 'fixture' } });
+    expect(host._fetchWithRetry).not.toHaveBeenCalled();
+    settings.tibber_token = 'fixture';
+    await host.updateDeviceData();
+    expect(host.priceCache).toHaveLength(120);
+    expect(host.getAvailable()).toBe(false);
+    expect(host.setAvailable).not.toHaveBeenCalled();
+    expect(conn.write).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(900000);
+    return { host, toggle, conn };
+  }
+
+  test('R-002: only successful regular planning and execution restore availability', async function() {
+    const { host, conn } = await repairToken();
+    await host.updateDeviceData();
+    expect(optimizeStrategyWithLp).toHaveBeenCalled();
+    expect(conn.write.mock.calls).toEqual(charge);
+    expect(host.getAvailable()).toBe(true);
+    expect(host.setAvailable).toHaveBeenCalledTimes(1);
+    jest.advanceTimersByTime(900000);
+    await host.updateDeviceData();
+    expect(host.setAvailable).toHaveBeenCalledTimes(1);
+  });
+
+  test('R-002: a later unrelated unavailable reason survives a successful tick', async function() {
+    const { host, conn } = await repairToken();
+    await host.setUnavailable('unrelated');
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual(charge);
+    expect(host.unavailableReason).toBe('unrelated');
+    expect(host.setAvailable).not.toHaveBeenCalled();
+  });
+
+  test('R-002: an unrelated report during settings teardown supersedes the config error', async function() {
+    const { host, conn } = await repairToken((device) => device.setUnavailable('other'));
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual(charge);
+    expect(host.unavailableReason).toBe('other');
+    expect(host.setAvailable).not.toHaveBeenCalled();
+  });
+
+  test('R-002: solver failure cannot restore availability', async function() {
+    const { host, conn } = await repairToken();
+    optimizeStrategyWithLp.mockImplementationOnce(() => {
+      throw new Error('failed planning');
+    });
+    await host.updateDeviceData();
+    expect(optimizeStrategyWithLp).toHaveBeenCalled();
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(host.setAvailable).not.toHaveBeenCalled();
+  });
+
+  test('R-002: unverified write cannot restore availability', async function() {
+    const { host, conn } = await repairToken();
+    conn.write.mockRejectedValueOnce(new Error('offline'));
+    await host.updateDeviceData();
+    expect(conn.write).toHaveBeenCalled();
+    expect(host.setAvailable).not.toHaveBeenCalled();
+  });
+
+  test('R-002: OFF before regular tick leaves availability unchanged', async function() {
+    const { host, toggle, conn } = await repairToken();
+    await toggle(false);
+    await host.updateDeviceData();
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(host.setAvailable).not.toHaveBeenCalled();
+  });
+
+  test('R-002: delayed success from prior epoch after OFF cannot restore availability', async function() {
+    const { host, toggle, conn } = await repairToken();
+    let resume;
+    let entered;
+    const reporting = new Promise((resolve) => {
+      entered = resolve;
+    });
+    host.updateBatteryStatus.mockImplementationOnce(() => new Promise((resolve) => {
+      resume = resolve;
+      entered();
+    }));
+    const tick = host.updateDeviceData();
+    await reporting;
+    expect(conn.write.mock.calls).toEqual(charge);
+    await toggle(false);
+    resume();
+    await tick;
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
+    expect(host.setAvailable).not.toHaveBeenCalled();
   });
 
   async function metered({

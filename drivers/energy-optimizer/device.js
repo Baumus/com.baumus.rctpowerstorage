@@ -39,6 +39,13 @@ const deviceUtils = require('./services/device-utils');
 
 class EnergyOptimizerDevice extends RCTDevice {
 
+  // Homey exposes availability as a boolean, not the current reason.
+  // Any subsequent unavailable report supersedes our configuration error.
+  setUnavailable(message) {
+    this.configUnavailable = false;
+    return super.setUnavailable(message);
+  }
+
   sanitizeSettingsForLog(settings = {}) {
     const sensitiveKeys = new Set([
       'tibber_token',
@@ -335,7 +342,12 @@ class EnergyOptimizerDevice extends RCTDevice {
         await this.releaseOverride(true);
         await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.error_config'));
         this.error('Invalid configuration:', config.message);
-        await this.setUnavailable(config.message);
+        if (epoch !== this.controlEpoch || this.controlStopped || this.deleted) return;
+        if (this.configUnavailable || this.getAvailable?.() !== false) {
+          const pending = this.setUnavailable(config.message);
+          this.configUnavailable = true;
+          await pending;
+        }
         return;
       }
 
@@ -367,6 +379,7 @@ class EnergyOptimizerDevice extends RCTDevice {
       const applied = await this.executeOptimizationStrategy();
       if (epoch !== this.controlEpoch || applied === false) return;
       await this.setAvailable();
+      this.configUnavailable = false;
       if (epoch !== this.controlEpoch) return;
       await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.active'));
 
@@ -387,6 +400,7 @@ class EnergyOptimizerDevice extends RCTDevice {
   cancelControl() {
     delivery.stop(this);
     this.controlEpoch = (this.controlEpoch || 0) + 1;
+    this.configUnavailable = false;
     this.controlStopped = true;
     this.priceSession = null;
     this.refreshPriceSettings = false;
@@ -559,7 +573,16 @@ class EnergyOptimizerDevice extends RCTDevice {
         this.lastOptimizationCheckMinute = currentMinute;
         if (epoch !== this.controlEpoch) return;
         await this.calculateOptimalStrategy();
-        if (epoch === this.controlEpoch) await this.executeOptimizationStrategy();
+        if (epoch !== this.controlEpoch) return;
+        const plan = this.currentStrategy;
+        const applied = await this.executeOptimizationStrategy();
+        if (applied === true && this.configUnavailable && epoch === this.controlEpoch
+          && !this.controlStopped && !this.deleted && !this.releasePending && this.getCapabilityValue('onoff')
+          && plan && !plan.invalid && plan === this.currentStrategy && prices?.complete
+          && tibberPrices.coverage(this)?.start === prices.start && !this.priceSession.degraded) {
+          if (!this.getAvailable()) await this.setAvailable();
+          if (epoch === this.controlEpoch) this.configUnavailable = false;
+        }
       }
     } catch (error) {
       this.error('Error in updateDeviceData:', error);
@@ -953,11 +976,16 @@ class EnergyOptimizerDevice extends RCTDevice {
 
     if (needsRestart && !this.controlStopped && this.getCapabilityValue('onoff')) {
       this.log('Critical settings changed, restarting optimizer...');
+      const priceChange = changedKeys.some((key) => ['tibber_home_id', 'tibber_token', 'daily_fetch_hour'].includes(key));
+      const repairConfig = priceChange && this.configUnavailable;
       const stopping = this.stopOptimizer();
+      // Carry ownership across this synchronous cancellation only. A later
+      // unavailable report or OFF during teardown must still supersede it.
+      this.configUnavailable = repairConfig;
       const epoch = this.controlEpoch;
       await stopping;
       if (epoch !== this.controlEpoch || this.deleted) return;
-      if (changedKeys.some((key) => ['tibber_home_id', 'tibber_token', 'daily_fetch_hour'].includes(key))) {
+      if (priceChange) {
         this.refreshPriceSettings = true;
         this.controlStopped = false;
         return;
