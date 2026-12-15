@@ -207,7 +207,7 @@ function getStrategyInputHash(host) {
  * Calculate optimal charging strategy based on price data.
  * Host-based service module: operates on the EnergyOptimizerDevice instance.
  */
-async function calculateOptimalStrategy(host, { force = false } = {}) {
+async function calculateOptimalStrategy(host, { force = false, measuredSoc } = {}) {
   const now = new Date();
   const sunriseTrigger = getSunriseRecalcTrigger(host, now);
   const forceRecalc = Boolean(force || sunriseTrigger.force);
@@ -261,7 +261,7 @@ async function calculateOptimalStrategy(host, { force = false } = {}) {
   }
 
   let currentSoc = 0;
-  const socValue = host.getCapabilitySafe(batteryDevice, 'measure_battery');
+  const socValue = measuredSoc ?? host.getCapabilitySafe(batteryDevice, 'measure_battery');
   if (socValue !== null) {
     currentSoc = socValue / 100;
   } else {
@@ -337,6 +337,9 @@ async function calculateOptimalStrategy(host, { force = false } = {}) {
       currentSoc,
       targetSoc: maxTargetSoc,
       chargePowerKW,
+      gridLimitW: batteryDevice.getSetting('max_grid_charge_power'),
+      planningTime: now.getTime(),
+      gridBlockedUntil: host.getStoreValue?.('grid_attempt_until'),
       intervalHours: INTERVAL_HOURS,
       efficiencyLoss: BATTERY_EFFICIENCY_LOSS,
       minEnergyKWh,

@@ -54,6 +54,13 @@ test('audit reconstruction uses distinct d983a7f functions with replacement solv
 test('35 reproducible days: fixed reference, balanced terminal storage and lower bound', function() {
   const rows = report();
   expect(rows).toHaveLength(35);
+  expect(rows.filter((row) => row.bounded.actions.includes('n'))).toHaveLength(30);
+  rows.forEach(({ bounded, candidate }) => {
+    expect(bounded.actions.replace(/n/g, '')).toEqual(candidate.actions);
+    expect(bounded.soc).toBeCloseTo(candidate.soc, 8);
+  });
+  const delta = rows.reduce((sum, row) => sum + (row.bounded.bill - row.candidate.bill), 0);
+  expect(delta).toBeCloseTo(7.05391686, 6);
   expect(report()).toEqual(rows);
   rows.forEach(({
     normal, frozen, auditReconstruction, candidate, bound, changedModes, vsFrozen, vsAuditReconstruction,

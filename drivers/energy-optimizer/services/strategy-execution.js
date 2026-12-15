@@ -1,5 +1,6 @@
 'use strict';
 
+const delivery = require('./slot-delivery');
 const { decideBatteryMode, BATTERY_MODE, canGridCharge } = require('../strategy-execution-core');
 const {
   INTERVAL_MINUTES,
@@ -366,9 +367,18 @@ async function executeOptimizationStrategy(host, epoch) {
 
   // Execute the decided mode
   try {
+    // Older unquantified strategies retain their existing mode-only contract.
+    if (decision.intervalIndex >= 0 && (decision.plannedGridEnergyKWh != null
+      || decision.mode !== BATTERY_MODE.CHARGE || host.delivery)) {
+      const result = await delivery.prepare(host, batteryDevice, decision, epoch, handback);
+      if (host.controlEpoch !== epoch || host.controlStopped) return false;
+      if (result === 'active') return true;
+      if (result === 'skip' || host.currentStrategy !== plan) return handback(host, epoch, 'Slot unavailable');
+    }
     const applied = await host.applyBatteryMode(batteryDevice, decision, epoch);
     if (host.controlEpoch !== epoch) return false;
     if (applied === false) {
+      if (decision.slot && host.delivery === decision.slot) return handback(host, epoch, 'Interrupted slot');
       if (Date.now() >= expires) return handback(host, epoch, 'Expired SoC');
       return false;
     }
@@ -383,6 +393,9 @@ async function executeOptimizationStrategy(host, epoch) {
     await host.updateBatteryStatus(batteryDevice);
     return true;
   } catch (error) {
+    // A reporting failure after verified dispatch must not disarm the deadline.
+    if (decision.slot && host.delivery === decision.slot
+      && (!decision.slot.running || !decision.slot.charge || error.code === 'BATTERY_NOT_NORMAL')) delivery.stop(host);
     host.error('Error executing optimization strategy:', error);
     try {
       await host.setCapabilityValueIfChanged('optimizer_status', `${host.homey.__('status.error')}: ${error.message}`);

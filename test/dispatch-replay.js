@@ -7,6 +7,8 @@ const lpSolver = require('../lib/javascript-lp-solver/src/main');
 const { optimizeStrategyWithLp } = require('../drivers/energy-optimizer/optimizer-core');
 const { decideBatteryMode } = require('../drivers/energy-optimizer/strategy-execution-core');
 
+const { windowFor } = require('../drivers/energy-optimizer/services/slot-delivery');
+
 const current = { optimizeStrategyWithLp, decideBatteryMode };
 const audit = 'd983a7f6f6ee222b4e9da9ace3a2ac877961bbf8';
 const replacement = 'e0c0e73f00ab795d6f55af2773b1fc0282c04068';
@@ -132,7 +134,7 @@ function plan(slots, dispatch) {
 
 const modes = { N: 'NORMAL', C: 'CHARGE', H: 'CONSTANT' };
 
-function replay(slots, trace, dispatch = current) {
+function replay(slots, trace, dispatch = current, bounded = false) {
   assert(slots.every((s) => Number.isFinite(s.total)), 'Missing price');
   const { prices, strategy } = trace ? {} : plan(slots, dispatch);
   let energy = reserve;
@@ -168,8 +170,24 @@ function replay(slots, trace, dispatch = current) {
       currentSocPercent: (100 * energy) / capacity,
       minSocThresholdPercent: (100 * reserve) / capacity,
     }).mode;
-    const flow = apply(slot, mode, 1 - delay);
+    const hours = 1 - delay;
+    let active = hours;
+    if (bounded && mode === 'CHARGE') {
+      const start = Date.parse(slot.startsAt);
+      const now = start + delay * 3600000;
+      const budget = strategy.chargeIntervals.find((i) => i.index === index)?.plannedGridEnergyKWh;
+      const deadline = windowFor(start, now, budget, power * 1000, 60);
+      active = deadline ? (deadline - now) / 3600000 : 0;
+    }
+    const flow = apply(slot, mode, active);
+    if (active < hours) {
+      const tail = apply(slot, 'NORMAL', hours - active);
+      flow.charge += tail.charge;
+      flow.discharge += tail.discharge;
+      flow.gridCharge += tail.gridCharge;
+    }
     actions += Object.keys(modes).find((key) => modes[key] === mode);
+    if (active < hours) actions += 'n';
     if (strategy) {
       const c = strategy.chargeIntervals.find((i) => i.index === index);
       const d = strategy.dischargeIntervals.find((i) => i.index === index);
@@ -248,6 +266,7 @@ function compare(number, reconstructed) {
     frozen,
     auditReconstruction,
     candidate,
+    bounded: replay(slots, null, current, true),
     bound,
     vsAuditReconstruction: candidate.bill - auditReconstruction.bill,
     vsNormal: candidate.bill - normal.bill,
