@@ -13,7 +13,9 @@ const current = { optimizeStrategyWithLp, decideBatteryMode };
 const audit = 'd983a7f6f6ee222b4e9da9ace3a2ac877961bbf8';
 const replacement = 'e0c0e73f00ab795d6f55af2773b1fc0282c04068';
 
-function loadReconstruction() {
+const mainSha = '2db6f01b34e81b648a94969f228377872f750282';
+
+function loadPinned(sha) {
   const git = (...args) => execFileSync('git', ['--no-replace-objects', '-C', __dirname, ...args], {
     encoding: 'utf8',
     env: { ...process.env, GIT_ALLOW_PROTOCOL: '', GIT_OPTIONAL_LOCKS: '0' },
@@ -22,6 +24,10 @@ function loadReconstruction() {
   assert.equal(git('-C', solver, 'rev-parse', 'HEAD').trim(), replacement, 'Wrong reconstruction solver');
   assert.equal(git('-C', solver, 'status', '--porcelain', '--', 'src'), '', 'Modified solver sources');
 
+  if (sha === mainSha) {
+    assert.equal(git('rev-parse', `${sha}:lib/javascript-lp-solver`).trim(), replacement);
+  }
+
   // Load the pinned CommonJS graph separately, never resolving into candidate modules.
   const modules = new Map();
   function resolve(name) {
@@ -29,7 +35,7 @@ function loadReconstruction() {
     return modules.get(name);
   }
   ['constants', 'sunrise-core', 'optimizer-core', 'strategy-execution-core'].forEach((name) => {
-    const filename = `${audit}:drivers/energy-optimizer/${name}.js`;
+    const filename = `${sha}:drivers/energy-optimizer/${name}.js`;
     const source = git('cat-file', 'blob', filename);
     const target = { exports: {} };
     // Share Date with the caller for the execution core's instanceof check under Jest.
@@ -40,6 +46,10 @@ function loadReconstruction() {
     optimizeStrategyWithLp: resolve('./optimizer-core').optimizeStrategyWithLp,
     decideBatteryMode: resolve('./strategy-execution-core').decideBatteryMode,
   };
+}
+
+function loadReconstruction() {
+  return loadPinned(audit);
 }
 
 const eta = 0.9;
@@ -79,14 +89,14 @@ function day(number) {
   });
 }
 
-function execute(slot, energy, mode, hours) {
+function execute(slot, energy, mode, hours, gridKW = power) {
   assert(Number.isFinite(slot.total), 'Missing price');
   assert(['NORMAL', 'CHARGE', 'CONSTANT'].includes(mode), 'Unexpected mode');
   assert(hours > 0 && hours <= 1);
   const net = (slot.load - slot.pv) * hours;
   const limit = power * hours;
   const charge = Math.min(limit, (capacity - energy) / eta,
-    mode === 'CHARGE' ? limit : Math.max(0, -net));
+    mode === 'CHARGE' ? gridKW * hours : Math.max(0, -net));
   const discharge = mode === 'NORMAL'
     ? Math.min(limit, (energy - reserve) * eta, Math.max(0, net)) : 0;
   const next = energy + charge * eta - discharge / eta;
@@ -134,7 +144,7 @@ function plan(slots, dispatch) {
 
 const modes = { N: 'NORMAL', C: 'CHARGE', H: 'CONSTANT' };
 
-function replay(slots, trace, dispatch = current, bounded = false) {
+function replay(slots, trace, dispatch = current, bounded = false, tailMode = 'NORMAL') {
   assert(slots.every((s) => Number.isFinite(s.total)), 'Missing price');
   const { prices, strategy } = trace ? {} : plan(slots, dispatch);
   let energy = reserve;
@@ -158,7 +168,7 @@ function replay(slots, trace, dispatch = current, bounded = false) {
       apply(slot, 'NORMAL', 1);
       return;
     }
-    const mode = trace ? modes[trace[index]] : dispatch.decideBatteryMode({
+    let mode = trace ? modes[trace[index]] : dispatch.decideBatteryMode({
       now: new Date(Date.parse(slot.startsAt) + delay * 3600000),
       intervalMinutes: 60,
       priceCache: prices,
@@ -177,17 +187,18 @@ function replay(slots, trace, dispatch = current, bounded = false) {
       const now = start + delay * 3600000;
       const budget = strategy.chargeIntervals.find((i) => i.index === index)?.plannedGridEnergyKWh;
       const deadline = windowFor(start, now, budget, power * 1000, 60);
-      active = deadline ? (deadline - now) / 3600000 : 0;
+      if (deadline === null) mode = 'NORMAL';
+      else active = (deadline - now) / 3600000;
     }
     const flow = apply(slot, mode, active);
     if (active < hours) {
-      const tail = apply(slot, 'NORMAL', hours - active);
+      const tail = apply(slot, tailMode, hours - active);
       flow.charge += tail.charge;
       flow.discharge += tail.discharge;
       flow.gridCharge += tail.gridCharge;
     }
     actions += Object.keys(modes).find((key) => modes[key] === mode);
-    if (active < hours) actions += 'n';
+    if (active < hours) actions += tailMode === 'NORMAL' ? 'n' : 'h';
     if (strategy) {
       const c = strategy.chargeIntervals.find((i) => i.index === index);
       const d = strategy.dischargeIntervals.find((i) => i.index === index);
@@ -266,6 +277,7 @@ function compare(number, reconstructed) {
     frozen,
     auditReconstruction,
     candidate,
+    budgetOnly: replay(slots, null, current, true, 'CONSTANT'),
     bounded: replay(slots, null, current, true),
     bound,
     vsAuditReconstruction: candidate.bill - auditReconstruction.bill,
@@ -281,16 +293,140 @@ function report() {
   return Array.from({ length: 35 }, (_, i) => compare(i, reconstructed));
 }
 
+// Focused synthetic AC replay. Both paths use the same physical grid limit,
+// delay, load and shortfall. No simulated mode is sent to a device.
+function rolling(dispatch, bounded) {
+  const base = Date.UTC(2026, 0, 15, 17);
+  const gridLimitW = 1800;
+  const slots = [0.09, 0.12, 0.48, 0.44, 0.3].map((total, index) => ({
+    index,
+    intervalOfDay: index,
+    startsAt: new Date(base + index * 900000).toISOString(),
+    total,
+    load: [0.6, 0.6, 0.8, 0.4, 4][index],
+    pv: 0,
+  }));
+  const history = {
+    consumptionHistory: [[600], [600], [800], [400]], productionHistory: {}, batteryHistory: {},
+  };
+  let energy = reserve;
+  let lastMode = 'NORMAL';
+  let blockedUntil = 0;
+  const trace = [];
+  let cost = 0;
+  let revenue = 0;
+  let gridCost = 0;
+  function apply(slot, mode, ms, watts = power * 1000) {
+    const flow = execute(slot, energy, mode, ms / 3600000, watts / 1000);
+    energy = flow.next;
+    lastMode = mode;
+    cost += flow.cost;
+    revenue += flow.revenue;
+    gridCost += flow.gridCharge * slot.total;
+    return flow;
+  }
+  slots.slice(0, 4).forEach((slot, index) => {
+    const start = Date.parse(slot.startsAt);
+    const end = start + 900000;
+    const delay = index === 0 ? 300000 : 0;
+    if (delay) apply(slot, 'NORMAL', delay);
+    const planningTime = start + delay;
+    const prices = slots.slice(index, 4);
+    const solve = (at, block) => dispatch.optimizeStrategyWithLp(prices, {
+      batteryCapacity: capacity,
+      currentSoc: energy / capacity,
+      targetSoc: 1,
+      minEnergyKWh: reserve,
+      chargePowerKW: power,
+      intervalHours: 0.25,
+      efficiencyLoss: 1 - eta,
+      ...(bounded ? { planningTime: at, gridLimitW, gridBlockedUntil: block } : {}),
+    }, history, { lpSolver });
+    const strategy = solve(planningTime, blockedUntil);
+    const soc = energy / capacity;
+    const { mode } = dispatch.decideBatteryMode({
+      now: new Date(planningTime),
+      intervalMinutes: 15,
+      priceCache: prices,
+      strategy,
+      gridPower: slot.load * 1000,
+      solarProductionW: 0,
+      lastMode,
+      targetSocPercent: 100,
+      currentSocPercent: soc * 100,
+      minSocThresholdPercent: 20,
+    });
+    const budget = (plan) => plan.chargeIntervals.find((c) => c.startsAt === slot.startsAt)?.plannedGridEnergyKWh ?? 0;
+    const planned = budget(strategy);
+    const demand = strategy.dischargeIntervals.find((d) => d.startsAt === slot.startsAt)?.demandKWh ?? 0;
+    const charging = mode === 'CHARGE';
+    const deadline = bounded && charging ? windowFor(start, planningTime, planned, gridLimitW) : end;
+    const until = deadline ?? end;
+    const actualMode = deadline === null ? 'NORMAL' : mode;
+    const watts = gridLimitW * 0.75;
+    const flow = apply(slot, actualMode, until - planningTime, watts);
+    let probe = null;
+    if (bounded && charging && deadline !== null) {
+      blockedUntil = end;
+      if (until < end) {
+        // Compare re-solves from the same delivered SoC; neither is dispatched.
+        probe = { blocked: budget(solve(until, end)), unblocked: budget(solve(until, 0)) };
+      }
+    }
+    const tail = until < end ? apply(slot, 'NORMAL', end - until) : null;
+    trace.push({
+      planningTime,
+      soc,
+      mode: actualMode,
+      activeMs: until - planningTime,
+      normalTailMs: end - until,
+      planned,
+      delivered: flow.gridCharge,
+      gridDelta: flow.gridCharge - planned,
+      dischargeDelta: flow.discharge + (tail?.discharge ?? 0) - demand,
+      endSoc: energy / capacity,
+      probe,
+    });
+  });
+  // Identical, priced terminal load, outside the forecast. Never reset energy.
+  apply(slots[4], 'NORMAL', 900000);
+  return {
+    gridLimitW, trace, gridCost, otherImportCost: cost - gridCost, revenue, bill: cost - revenue, soc: energy / capacity,
+  };
+}
+
+function quarterReport() {
+  const main = rolling(loadPinned(mainSha), false);
+  const candidate = rolling(current, true);
+  return {
+    mainSha, main, candidate, delta: candidate.bill - main.bill,
+  };
+}
+
+function decomposition(rows) {
+  return rows.reduce((sum, { candidate, budgetOnly, bounded }) => ({
+    budget: sum.budget + (budgetOnly.bill - candidate.bill),
+    immediateNormal: sum.immediateNormal + (bounded.bill - budgetOnly.bill),
+    total: sum.total + (bounded.bill - candidate.bill),
+  }), { budget: 0, immediateNormal: 0, total: 0 });
+}
+
 if (require.main === module) {
+  const days = report();
   process.stdout.write(JSON.stringify({
     auditReconstruction: `Reconstruction only: ${audit} with replacement solver ${replacement}`,
     historicalOriginal: 'unavailable: solver 683debb',
     frozen: '52a1db3 with e0c0e73',
     bound: 'perfect foresight lower bound in EUR (relaxed)',
-    days: report(),
+    candidate: 'Unbounded candidate cores, not main',
+    budgetOnly: 'Diagnostic only: no discharge during the remaining hour (h)',
+    bounded: 'Budget followed by immediate NORMAL (n)',
+    decomposition: decomposition(days),
+    quarter: quarterReport(),
+    days,
   }, null, 2));
 }
 
 module.exports = {
-  day, execute, replay, perfectBound, report, loadReconstruction,
+  day, execute, replay, perfectBound, report, loadReconstruction, quarterReport, decomposition,
 };

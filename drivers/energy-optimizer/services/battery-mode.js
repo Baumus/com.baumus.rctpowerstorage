@@ -20,7 +20,6 @@ async function applyBatteryMode(host, batteryDevice, decision, control) {
 
       if (typeof batteryDevice.enableGridCharging === 'function') {
         if (!await batteryDevice.enableGridCharging(control)) return false;
-        decision.slot?.verified();
         host.log('   ✓ enableGridCharging() completed successfully');
         await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__('status.grid_charging'));
 

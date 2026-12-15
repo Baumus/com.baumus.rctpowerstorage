@@ -191,6 +191,7 @@ async function sampleSoc(host, battery) {
 async function handback(host, epoch, reason) {
   if (host.controlStopped || host.controlEpoch !== epoch) return false;
   host.log(`${reason} → NORMAL: return optimizer override to RCT defaults`);
+  const interrupted = host.delivery;
   await host.releaseOverride(true);
   if (host.controlStopped || host.controlEpoch !== epoch) return false;
   const key = host.releasePending ? 'status.release_pending' : 'status.battery_use_enabled';
@@ -198,15 +199,23 @@ async function handback(host, epoch, reason) {
   if (host.releasePending) return false;
   host.lastBatteryMode = BATTERY_MODE.NORMAL;
   host.updateLiveEnergyState?.({ decisionMode: BATTERY_MODE.NORMAL, decisionReason: reason });
+  if (interrupted?.running && interrupted.charge) {
+    try {
+      await delivery.settle(host, interrupted, reason, true);
+    } catch (error) {
+      host.error('Early delivery reconciliation failed', error);
+    }
+  }
   return true;
 }
 
 async function checkActiveSoc(host, epoch) {
   if (host.releasePending) return handback(host, epoch, 'Reconcile pending release');
-  const mode = host.lastBatteryMode;
+  const activeMode = () => (host.delivery?.charge && host.delivery.running ? BATTERY_MODE.CHARGE : host.lastBatteryMode);
+  const mode = activeMode();
   if (mode !== BATTERY_MODE.CHARGE && mode !== BATTERY_MODE.CONSTANT) return true;
   const { value } = await sampleSoc(host, host.controlledBattery);
-  if (host.controlEpoch !== epoch || host.controlStopped || mode !== host.lastBatteryMode) return false;
+  if (host.controlEpoch !== epoch || host.controlStopped || mode !== activeMode()) return false;
   if (value === null) return handback(host, epoch, 'Unknown SoC');
   const target = gridTarget(host);
   if (mode === BATTERY_MODE.CHARGE && !canGridCharge(value, target)) {

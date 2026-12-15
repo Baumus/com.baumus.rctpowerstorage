@@ -147,7 +147,7 @@ describe('Energy Optimizer tile', function() {
   });
 
   async function metered({
-    budget = 0.1, demand = null, watts = 6000, left = 900,
+    budget = 0.1, demand = null, watts = 6000, left = 900, beforeOn,
   } = {}) {
     const {
       boot, conn, settings, battery,
@@ -172,6 +172,7 @@ describe('Energy Optimizer tile', function() {
       if (id === Identifier.TOTAL_GRID_POWER_W) return meter.gridW;
       return 0.5;
     });
+    beforeOn?.(battery);
     await toggle(true);
     const replan = jest.spyOn(host, 'calculateOptimalStrategy');
     const report = () => host.log.mock.calls.find(([key]) => key === 'Slot delivery')?.[1];
@@ -179,6 +180,56 @@ describe('Energy Optimizer tile', function() {
       conn, host, meter, replan, report, toggle, battery,
     };
   }
+
+  test('F1: confirmed ownership survives unsetWarning rejection until 60 s', async function() {
+    const { conn, battery, host } = await metered({
+      beforeOn: (device) => device.unsetWarning.mockRejectedValueOnce(new Error('warning failed')),
+    });
+    expect(battery.getStoreValue('optimizer_override').expected).toBeDefined();
+    expect(host.error).toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(59999);
+    expect(conn.write.mock.calls).toEqual(full);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    expect(host.releasePending).toBe(false);
+  });
+
+  test('F1: SOC reporting rejection after writes leaves ownership uncertain and visible', async function() {
+    const { conn, battery, host } = await metered({
+      beforeOn: (device) => device.setCapSOCStrategy.mockRejectedValueOnce(new Error('report failed')),
+    });
+    expect(battery.getStoreValue('optimizer_override').uncertain).toBe(true);
+    battery.conn = conn;
+    await jest.advanceTimersByTimeAsync(60000);
+    expect(conn.write.mock.calls).toEqual(full);
+    expect(host.releasePending).toBe(true);
+    expect(battery.setWarning).toHaveBeenCalled();
+  });
+
+  test('F2: target after 90 s settles once and replans from fresh SOC', async function() {
+    const {
+      conn, host, report, replan,
+    } = await metered({ budget: 0.5 });
+    await jest.advanceTimersByTimeAsync(90000);
+    conn.queryFloat32.mockResolvedValueOnce(0.99).mockResolvedValueOnce(0.98);
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    expect(report()?.estimatedGridKWh).toBeCloseTo(0.15, 9);
+    expect(report().plannedGridKWh).toBe(0.5);
+    expect(replan).toHaveBeenCalledWith({ force: true, measuredSoc: 98 });
+    await jest.advanceTimersByTimeAsync(210000);
+    expect(replan).toHaveBeenCalledTimes(1);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
+  test('F2: OFF after 90 s never replans or writes twice', async function() {
+    const { conn, toggle, replan } = await metered({ budget: 0.5 });
+    await jest.advanceTimersByTimeAsync(90000);
+    await toggle(false);
+    await jest.advanceTimersByTimeAsync(210000);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    expect(replan).not.toHaveBeenCalled();
+  });
 
   test('100 Wh: fixed 60 s, verified release, no replay', async function() {
     const {

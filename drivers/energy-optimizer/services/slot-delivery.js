@@ -35,9 +35,8 @@ function account(slot, sample) {
   slot.out += (Math.max(0, -sample.batteryW) * elapsed) / W_MS_PER_KWH;
 }
 
-async function finish(host, slot, reason) {
-  if (host.delivery !== slot) return;
-  stop(host);
+// A completed early handback already released the override and stopped sampling.
+async function settle(host, slot, reason, released = false) {
   // Cover the final fraction by holding only the last recent pair.
   if (reason === 'Delivery deadline' && slot.last && slot.deadline > slot.at
     && slot.deadline - slot.at <= SAMPLE_MS) {
@@ -60,7 +59,7 @@ async function finish(host, slot, reason) {
     dischargeDeviationKWh: out - demand,
   };
   host.log('Slot delivery', report);
-  if (charge) await slot.handback(host, epoch, reason);
+  if (charge && !released) await slot.handback(host, epoch, reason);
   if (!current() || host.releasePending) return;
   // Replan only. A reduced delivery is not a request for another dispatch.
   if (Math.abs(grid - budget) > Number.EPSILON || Math.abs(out - demand) > Number.EPSILON
@@ -69,6 +68,12 @@ async function finish(host, slot, reason) {
     if (!current() || host.delivery || !Number.isFinite(soc)) return;
     await host.calculateOptimalStrategy({ force: true, measuredSoc: soc });
   }
+}
+
+async function finish(host, slot, reason) {
+  if (host.delivery !== slot) return;
+  stop(host);
+  await settle(host, slot, reason);
 }
 
 function schedule(host, slot) {
@@ -160,5 +165,5 @@ async function prepare(host, battery, decision, epoch, handback) {
 }
 
 module.exports = {
-  prepare, stop, windowFor,
+  prepare, stop, settle, windowFor,
 };

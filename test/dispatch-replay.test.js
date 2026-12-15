@@ -5,7 +5,7 @@
 const optimizer = require('../drivers/energy-optimizer/optimizer-core');
 const execution = require('../drivers/energy-optimizer/strategy-execution-core');
 const {
-  day, execute, replay, perfectBound, report, loadReconstruction,
+  day, execute, replay, perfectBound, report, loadReconstruction, quarterReport, decomposition,
 } = require('./dispatch-replay');
 
 test('partial charge, reserve, losses and net export are metered on the AC side', function() {
@@ -22,6 +22,17 @@ test('partial charge, reserve, losses and net export are metered on the AC side'
   const sell = execute({ ...slot, pv: 6 }, 10, 'NORMAL', 0.5);
   expect(sell.exported).toBeCloseTo(2.5);
   expect(sell.revenue).toBeCloseTo(0.175);
+});
+
+test('a null window meters NORMAL only, never a zero-duration CHARGE', function() {
+  const slots = day(5);
+  const forced = {
+    optimizeStrategyWithLp: () => ({ chargeIntervals: [{ index: 0, plannedGridEnergyKWh: 0 }], dischargeIntervals: [] }),
+    decideBatteryMode: () => ({ mode: 'CHARGE' }),
+  };
+  const result = replay(slots, null, forced, true);
+  expect(result.actions).toBe('N'.repeat(22));
+  expect(result.bill).toBeCloseTo(replay(slots, 'N'.repeat(22)).bill, 10);
 });
 
 test('missing tariffs invalidate comparison instead of providing free energy', function() {
@@ -51,6 +62,27 @@ test('audit reconstruction uses distinct d983a7f functions with replacement solv
   expect(run.deviation).not.toBeNull();
 });
 
+test('15-minute rolling dispatch from delayed start and measured SOC vs pinned main', function() {
+  const { main, candidate, delta } = quarterReport();
+  [main, candidate].forEach((run) => {
+    expect(run.soc).toBeCloseTo(0.2, 9);
+    expect(run.bill).toBeCloseTo(run.gridCost + run.otherImportCost - run.revenue, 9);
+    expect(run.trace[0].activeMs).toBe(600000);
+    expect(run.trace[0].delivered).toBeCloseTo(0.225, 9);
+    run.trace.slice(1).forEach((slot, i) => expect(slot.soc).toBeCloseTo(run.trace[i].endSoc, 9));
+  });
+  expect(main.trace[0].planned).toBeCloseTo(0.55555556, 7);
+  expect(candidate.trace[0].planned).toBeCloseTo(0.3, 8);
+  expect(main.trace[1].gridDelta).toBeCloseTo(0.19212963, 8);
+  expect(candidate.trace[1].probe.blocked).toBe(0);
+  expect(candidate.trace[1].probe.unblocked).toBeCloseTo(0.03634287, 8);
+  expect(candidate.trace[1].normalTailMs).toBe(609260);
+  expect(candidate.trace[1].dischargeDelta).toBeCloseTo(0.10154333, 7);
+  expect(main.trace.map((s) => s.mode)).toEqual(['CHARGE', 'CHARGE', 'NORMAL', 'NORMAL']);
+  expect(candidate.trace.map((s) => s.mode)).toEqual(['CHARGE', 'CHARGE', 'NORMAL', 'CONSTANT']);
+  expect(delta).toBeCloseTo(0.065956508, 9);
+});
+
 test('35 reproducible days: fixed reference, balanced terminal storage and lower bound', function() {
   const rows = report();
   expect(rows).toHaveLength(35);
@@ -61,6 +93,10 @@ test('35 reproducible days: fixed reference, balanced terminal storage and lower
   });
   const delta = rows.reduce((sum, row) => sum + (row.bounded.bill - row.candidate.bill), 0);
   expect(delta).toBeCloseTo(7.05391686, 6);
+  const parts = decomposition(rows);
+  expect(parts.budget).toBeCloseTo(4.213971419, 8);
+  expect(parts.immediateNormal).toBeCloseTo(2.839945441, 8);
+  expect(parts.budget + parts.immediateNormal).toBeCloseTo(delta, 10);
   expect(report()).toEqual(rows);
   rows.forEach(({
     normal, frozen, auditReconstruction, candidate, bound, changedModes, vsFrozen, vsAuditReconstruction,

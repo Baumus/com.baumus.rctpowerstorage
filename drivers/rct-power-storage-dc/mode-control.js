@@ -132,6 +132,7 @@ function apply(device, operation, control) {
         });
       }
       if (values.length < registers.length) cancelled = true;
+      else control.onVerified?.();
     };
     try {
       await operation({

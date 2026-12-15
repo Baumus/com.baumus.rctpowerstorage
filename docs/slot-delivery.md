@@ -63,7 +63,12 @@ another dispatch. NORMAL and CONSTANT also observe actual discharge; no
 forced discharge or counter-write. A meter rejection is logged separately
 from a delivery difference; neither diagnoses thermal derating. Failed mode
 writes retain the inverter failure path. The observation is local to the
-active decision; cancellation discards pending samples. See rctjavalib#7:
+active decision. A successful early grid handback while ON settles the
+observed portion and replans from another control SoC read. OFF cancels
+without replanning. Full register verification starts observation before
+SOC reporting and warning cleanup can fail. The deadline still requires
+ownership and fresh matching readback: an uncertain journal after reporting
+failure does not authorize a blind reset. See rctjavalib#7:
 no control decisions from speculative tower, backup or fault indicators.
 
 ## Conditional overshoot
@@ -90,7 +95,7 @@ device-side cutoff or metrology accuracy is assumed.
   hourly 35-day replay is retained; bounded applies the same window calculation
   at 4 kW and simulates NORMAL for each remainder (lowercase n). It does not
   simulate live feedback, transport, ownership or rolling replans.
-  Compared with 2db6f01: net EUR 209.535585 → 216.589502 (+7.053917);
+  Compared with the unbounded candidate (not main): net EUR 209.535585 → 216.589502 (+7.053917);
   terminal SoC 20% each day in both; 0 changed initial slot modes, 30 added
   intra-slot NORMAL returns. This fixture shows a cost increase, not savings.
   Real 15-minute behavior is covered separately by fake-time driver tests.

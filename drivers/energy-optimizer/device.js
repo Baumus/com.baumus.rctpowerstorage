@@ -704,7 +704,11 @@ class EnergyOptimizerDevice extends RCTDevice {
     }
     this.controlledBattery = batteryDevice;
     const control = {
-      owner: this.getData().id, current, override: decision.mode !== 'NORMAL', watts: decision.watts,
+      owner: this.getData().id,
+      current,
+      override: decision.mode !== 'NORMAL',
+      watts: decision.watts,
+      onVerified: decision.slot?.charge ? decision.slot.verified : undefined,
     };
     const applied = await batteryModeService.applyBatteryMode(this, batteryDevice, decision, control);
     if (applied && current() && this.releasePending) {

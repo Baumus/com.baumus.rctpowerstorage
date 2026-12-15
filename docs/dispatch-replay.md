@@ -20,6 +20,45 @@ mean the candidate costs more. Jest pins the pre-change actions: for future
 intentional changes inspect the CLI deltas and revise regression expectations
 explicitly, not the frozen reference.
 
+## #10: isolating the cost changes
+
+The historical hourly JSON key candidate is the **unbounded candidate**,
+not main. Keep the 35 days, frozen actions, audit reconstruction and priced
+terminal loads. Compare three runs of the candidate cores:
+
+1. candidate: full remaining hour for CHARGE, EUR 209.535585 net.
+2. budgetOnly: cap the window, then suppress discharge during the tail
+   (h; simulated CONSTANT only, not a production recommendation). Difference
+   versus 1: +4.213971 EUR.
+3. bounded: same cap, then immediate NORMAL (n). Difference versus 2:
+   +2.839945 EUR; versus 1: +7.053917 EUR. Each component includes later
+   changes to stored energy, import and exports. This ordered decomposition
+   is not a causal estimate for a real installation. A null window means
+   NORMAL for the remainder, not a zero-length charging action.
+
+The separate quarter output needs the four pure source blobs at
+2db6f01b34e81b648a94969f228377872f750282 and its actual solver pin e0c0e73.
+Both runs solve a shrinking four-slot horizon at each 15-minute boundary
+from simulated SoC (10 kWh, initially 20%, 90% efficiency each way). First
+start is five minutes late, with NORMAL billed before dispatch. Model the
+same 1800 W grid setting and 75% delivered power on both sides. Only the
+candidate passes planningTime, gridLimitW and gridBlockedUntil to its LP.
+The first 10 minutes deliver 225 Wh against main's 555.56 Wh and candidate's
+300 Wh plan. The second candidate window lasts 290740 ms, then NORMAL
+discharges 101.54 Wh. Re-solving at cutoff, the same-slot grid plan is
+36.34 Wh without the block and zero with it. Neither probe dispatches.
+
+| EUR | grid charging | other imports | export credit | net |
+| --- | ---: | ---: | ---: | ---: |
+| main cores | 0.060750 | 0.284813 | 0 | 0.345563 |
+| candidate | 0.033333 | 0.378186 | 0 | 0.411519 |
+
+Initial modes CCNN vs CCNH; the candidate's second slot includes the
+additional NORMAL tail. Both finish at 20% after the same separately priced
+4 kW terminal load for 15 minutes. Net delta +0.065956508 EUR. This small
+counterexample does not predict daily savings or simulate service scheduling,
+meter latency, actual inverter defaults, transport, or hardware protection.
+
 ## Comparators and provenance
 
 - Normal: PV to load, surplus to battery, discharge for unmet load, then grid.
