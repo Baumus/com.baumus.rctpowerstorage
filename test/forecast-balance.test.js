@@ -70,6 +70,11 @@ test('only simultaneous readings form load; missing values are not measured zero
     getSettingOrDefault: () => 3,
     getSetting: (id) => id,
     getDeviceById: (id) => ({
+      powerSample: {
+        watts: readings[id],
+        interval: 20000,
+        times: Array(id === 'solar-panel' ? 2 : 1).fill(Date.now() - 10),
+      },
       hasCapability: () => true,
       getCapabilityValue: () => readings[id],
     }),

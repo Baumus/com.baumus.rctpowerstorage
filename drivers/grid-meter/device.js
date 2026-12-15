@@ -1,5 +1,6 @@
 'use strict';
 
+const { acquiredAt, recordPower } = require('../../lib/power-sample');
 const RCTDevice = require('../../lib/rct-device');
 const { Identifier } = require('../../lib/rctjavalib/datagram');
 
@@ -42,6 +43,9 @@ module.exports = class MyDevice extends RCTDevice {
   }
 
   async updateDeviceData() {
+    const poll = {};
+    this.powerPoll = poll;
+    this.powerSample = null;
     if (this.deleted) return;
     const ok = await this.ensureConnection();
     if (!ok) {
@@ -55,7 +59,9 @@ module.exports = class MyDevice extends RCTDevice {
       const timeDeltaHours = (now - this._lastUpdate) / (1000 * 60 * 60);
 
       // Grid power (positive = importing from grid, negative = exporting to grid)
-      const gridPower = await this.conn.queryFloat32(Identifier.TOTAL_GRID_POWER_W);
+      const connection = this.conn;
+      const gridPower = await connection.queryFloat32(Identifier.TOTAL_GRID_POWER_W);
+      const received = acquiredAt(connection, Identifier.TOTAL_GRID_POWER_W, gridPower);
       
       // Update instantaneous power
       await this.setCapabilityValue('measure_power', Math.round(gridPower));
@@ -84,8 +90,10 @@ module.exports = class MyDevice extends RCTDevice {
       this._lastGridPower = gridPower;
       this._lastUpdate = now;
 
+      recordPower(this, poll, Math.round(gridPower), received);
       this.setAvailable();
     } catch (error) {
+      if (this.powerPoll === poll) this.powerSample = null;
       this.log('Error updating device:', error);
       if (this.conn) {
         try {
