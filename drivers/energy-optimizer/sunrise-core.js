@@ -60,7 +60,7 @@ function getDayOfYearInTimeZone(date, timeZone = DEFAULT_TIME_ZONE) {
   return diffDays + 1;
 }
 
-function calculateAstronomicalSunriseMinutes(date, latitude, longitude, timeZone = DEFAULT_TIME_ZONE) {
+function calculateSolarEvent(date, latitude, longitude, timeZone, direction) {
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
     return null;
   }
@@ -98,12 +98,24 @@ function calculateAstronomicalSunriseMinutes(date, latitude, longitude, timeZone
 
   const hourAngleDeg = (Math.acos(cosHourAngle) * 180) / Math.PI;
   const solarNoonUtcMinutes = 720 - (4 * lon) - eqTime;
-  const sunriseUtcMinutes = solarNoonUtcMinutes - (4 * hourAngleDeg);
+  const eventUtcMinutes = solarNoonUtcMinutes + (direction * 4 * hourAngleDeg);
 
   const midnightUtc = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), 0, 0, 0, 0);
-  const sunriseUtcMs = midnightUtc + (sunriseUtcMinutes * 60 * 1000);
-  const sunriseDate = new Date(sunriseUtcMs);
-  return getMinutesSinceMidnightInTimeZone(sunriseDate, timeZone);
+  const eventDate = new Date(midnightUtc + (eventUtcMinutes * 60 * 1000));
+  return getMinutesSinceMidnightInTimeZone(eventDate, timeZone);
+}
+
+function calculateAstronomicalSunriseMinutes(date, latitude, longitude, timeZone = DEFAULT_TIME_ZONE) {
+  return calculateSolarEvent(date, latitude, longitude, timeZone, -1);
+}
+
+// Bound only the synthetic forecast, not measured PV or the kickstart window.
+function forecastDaylight(date, geolocation, timeZone) {
+  const { latitude, longitude } = geolocation || { latitude: 52.52, longitude: 13.405 };
+  return {
+    start: calculateSolarEvent(date, latitude, longitude, timeZone, -1),
+    end: calculateSolarEvent(date, latitude, longitude, timeZone, 1),
+  };
 }
 
 function estimateHistoricalSunriseMinutes(productionHistory, intervalMinutes = DEFAULT_INTERVAL_MINUTES) {
@@ -188,6 +200,7 @@ module.exports = {
   getDateKeyInTimeZone,
   getMinutesSinceMidnightInTimeZone,
   calculateAstronomicalSunriseMinutes,
+  forecastDaylight,
   estimateHistoricalSunriseMinutes,
   estimateSeasonalBerlinSunriseMinutes,
   resolveSunriseEstimate,

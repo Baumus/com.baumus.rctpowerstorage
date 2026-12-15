@@ -1,5 +1,6 @@
 'use strict';
 
+const { acquiredAt, recordPower } = require('../../lib/power-sample');
 const RCTDevice = require('../../lib/rct-device');
 const { Identifier } = require('../../lib/rctjavalib/datagram');
 
@@ -62,6 +63,9 @@ module.exports = class MyDevice extends RCTDevice {
   }
 
   async updateDeviceData() {
+    const poll = {};
+    this.powerPoll = poll;
+    this.powerSample = null;
     if (this.deleted) return;
     const ok = await this.ensureConnection();
     if (!ok) {
@@ -70,8 +74,11 @@ module.exports = class MyDevice extends RCTDevice {
     }
 
     try {
-      const solarpowera = await this.conn.queryFloat32(Identifier.SOLAR_GEN_A_POWER_W);
+      const connection = this.conn;
+      const solarpowera = await connection.queryFloat32(Identifier.SOLAR_GEN_A_POWER_W);
+      const received = acquiredAt(connection, Identifier.SOLAR_GEN_A_POWER_W, solarpowera);
       const solarpowerb = await this.conn.queryFloat32(Identifier.SOLAR_GEN_B_POWER_W);
+      const receivedB = acquiredAt(this.conn, Identifier.SOLAR_GEN_B_POWER_W, solarpowerb);
       const solarpower = solarpowera + solarpowerb;
 
       // Calculate time delta in hours
@@ -100,8 +107,10 @@ module.exports = class MyDevice extends RCTDevice {
         await this.setCapabilityValue('measure_power', solarpower);
       }
 
+      recordPower(this, poll, solarpower, received, receivedB);
       this.setAvailable();
     } catch (error) {
+      if (this.powerPoll === poll) this.powerSample = null;
       this.log('Error updating device:', error);
       if (this.conn) {
         try {

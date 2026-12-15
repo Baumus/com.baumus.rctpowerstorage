@@ -222,6 +222,7 @@ class EnergyOptimizerDevice extends RCTDevice {
     // Signed net grid power history (+import, -export)
     this.consumptionHistory = this.getStoreValue('consumption_history') || {};
     this.batteryHistory = this.getStoreValue('battery_history') || {};
+    this.houseLoadHistory = this.getStoreValue('house_load_history') || {};
     this.batteryChargeLog = this.getStoreValue('battery_charge_log') || [];
     this.savingsHistory = this.getStoreValue('savings_history') || {};
     this.liveEnergyState = null;
@@ -871,6 +872,7 @@ class EnergyOptimizerDevice extends RCTDevice {
       { name: 'productionHistory', obj: this.productionHistory },
       { name: 'consumptionHistory', obj: this.consumptionHistory },
       { name: 'batteryHistory', obj: this.batteryHistory },
+      { name: 'houseLoadHistory', obj: this.houseLoadHistory },
     ];
 
     historyObjects.forEach(({ name, obj }) => {
@@ -906,6 +908,7 @@ class EnergyOptimizerDevice extends RCTDevice {
       this.queueStoreValue('production_history', this.productionHistory);
       this.queueStoreValue('consumption_history', this.consumptionHistory);
       this.queueStoreValue('battery_history', this.batteryHistory);
+      this.queueStoreValue('house_load_history', this.houseLoadHistory);
       this.queueStoreValue('battery_charge_log', this.batteryChargeLog);
       this.queueStoreValue('savings_history', this.savingsHistory);
       await this.flushStoreWrites();

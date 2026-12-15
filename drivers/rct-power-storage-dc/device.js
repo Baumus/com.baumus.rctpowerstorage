@@ -1,6 +1,7 @@
 'use strict';
 
 const modeControl = require('./mode-control');
+const { acquiredAt, recordPower } = require('../../lib/power-sample');
 const RCTDevice = require('../../lib/rct-device');
 const { Identifier, SOCStrategy } = require('../../lib/rctjavalib/datagram');
 
@@ -135,6 +136,9 @@ class MyDevice extends RCTDevice {
    * updateDeviceData handles regular updates to device capabilities.
    */
   async updateDeviceData() {
+    const poll = {};
+    this.powerPoll = poll;
+    this.powerSample = null;
     if (this.deleted) return;
     const ok = await this.ensureConnection();
     if (!ok) {
@@ -147,14 +151,13 @@ class MyDevice extends RCTDevice {
       const now = Date.now();
       const timeDeltaHours = (now - this._lastUpdate) / (1000 * 60 * 60);
 
-      // IMPORTANT: RCT battery power convention
-      // RCT reports: positive = charging, negative = discharging
-      // Homey requires: positive = discharging, negative = charging
-      // So we need to INVERT the sign
-      const batteryPowerRaw = await this.conn.queryFloat32(Identifier.BATTERY_POWER_W);
+      // RCT 0x400f015b: positive discharge, negative charge (evcc-io/rct v0.3.0).
+      const connection = this.conn;
+      const batteryPowerRaw = await connection.queryFloat32(Identifier.BATTERY_POWER_W);
+      const received = acquiredAt(connection, Identifier.BATTERY_POWER_W, batteryPowerRaw);
       const batteryPowerHomey = -batteryPowerRaw; // INVERT for Homey convention
 
-      // Set measure_power with Homey convention (+ discharging, - charging)
+      // Set measure_power with Homey convention (+ charging, - discharging)
       await this.setCapabilityValue('measure_power', Math.round(batteryPowerHomey));
 
       // Keep custom capability with original RCT convention for backwards compatibility
@@ -231,8 +234,10 @@ class MyDevice extends RCTDevice {
       const solarpower = solarpowera + solarpowerb;
       await this.setCapSolarPower(Math.round(solarpower));
 
+      recordPower(this, poll, Math.round(batteryPowerHomey), received);
       this.setAvailable();
     } catch (error) {
+      if (this.powerPoll === poll) this.powerSample = null;
       await this.handleConnectionError(error);
     }
   }

@@ -1,9 +1,45 @@
 'use strict';
 
+const { houseLoadWatts } = require('../house-load');
+
 const {
   INTERVAL_MINUTES,
   DEFAULT_FORECAST_DAYS,
 } = require('../constants');
+
+function appendSample(history, slot, value, limit) {
+  if (!Number.isFinite(value)) return;
+  if (!Array.isArray(history[slot])) history[slot] = [];
+  const samples = history[slot];
+  samples.push(value);
+  if (samples.length > limit) samples.shift();
+}
+
+// Grid/PV default to 60 s and battery to 20 s. Allow one actual poll
+// (never over a minute), and at most the fastest cycle across all registers.
+// Each optimizer consumes each acquisition at most once, even across cache hits.
+function aligned(host, sources, now) {
+  if (!host.usedPowerTimes) host.usedPowerTimes = new WeakMap();
+  const times = [];
+  let skew = 60000;
+  for (const [device, watts, count] of sources) {
+    const sample = device?.powerSample;
+    if (!sample || device.deleted || sample.watts !== watts || !Number.isFinite(watts)
+      || !Number.isFinite(sample.interval) || sample.interval <= 0
+      || !Array.isArray(sample.times) || sample.times.length !== count) return false;
+    const previous = host.usedPowerTimes.get(device) || [];
+    const age = Math.min(sample.interval, 60000);
+    skew = Math.min(skew, age);
+    for (const [index, time] of sample.times.entries()) {
+      if (!Number.isSafeInteger(time) || time <= (previous[index] || 0)
+        || time > now || now - time > age) return false;
+      times.push(time);
+    }
+  }
+  if (Math.max(...times) - Math.min(...times) > skew) return false;
+  for (const [device] of sources) host.usedPowerTimes.set(device, device.powerSample.times);
+  return true;
+}
 
 /**
  * Data collection for forecasting.
@@ -18,6 +54,9 @@ async function collectCurrentData(host) {
     const now = new Date();
     const minutesSinceMidnight = now.getHours() * 60 + now.getMinutes();
     const intervalIndex = Math.floor(minutesSinceMidnight / INTERVAL_MINUTES); // 0-95
+    let solarDevice;
+    let gridDevice;
+    let batteryDevice;
     let latestSolarPower = null;
     let latestGridPower = null;
     let latestBatteryPower = null;
@@ -28,22 +67,13 @@ async function collectCurrentData(host) {
     const solarDeviceId = typeof host.getSetting === 'function' ? host.getSetting('solar_device_id') : '';
     if (solarDeviceId && solarDeviceId.trim() !== '') {
       try {
-        const solarDevice = host.getDeviceById('solar-panel', solarDeviceId);
+        solarDevice = host.getDeviceById('solar-panel', solarDeviceId);
 
         if (solarDevice && solarDevice.hasCapability('measure_power')) {
-          const solarPower = solarDevice.getCapabilityValue('measure_power') || 0;
-          latestSolarPower = solarPower;
+          const solarPower = solarDevice.getCapabilityValue('measure_power');
+          if (Number.isFinite(solarPower)) latestSolarPower = solarPower;
 
-          if (!host.productionHistory[intervalIndex]) {
-            host.productionHistory[intervalIndex] = [];
-          }
-
-          host.productionHistory[intervalIndex].push(solarPower);
-
-          // Keep only last N days
-          if (host.productionHistory[intervalIndex].length > forecastDays) {
-            host.productionHistory[intervalIndex].shift();
-          }
+          appendSample(host.productionHistory, intervalIndex, solarPower, forecastDays);
         }
       } catch (error) {
         // Solar device not found or error - not critical
@@ -55,23 +85,13 @@ async function collectCurrentData(host) {
     const gridDeviceId = typeof host.getSetting === 'function' ? host.getSetting('grid_device_id') : '';
     if (gridDeviceId && gridDeviceId.trim() !== '') {
       try {
-        const gridDevice = host.getDeviceById('grid-meter', gridDeviceId);
+        gridDevice = host.getDeviceById('grid-meter', gridDeviceId);
 
         if (gridDevice && gridDevice.hasCapability('measure_power')) {
-          const gridPower = gridDevice.getCapabilityValue('measure_power') || 0;
-          latestGridPower = gridPower;
+          const gridPower = gridDevice.getCapabilityValue('measure_power');
+          if (Number.isFinite(gridPower)) latestGridPower = gridPower;
 
-          if (!host.consumptionHistory[intervalIndex]) {
-            host.consumptionHistory[intervalIndex] = [];
-          }
-
-          // Keep sign: +import, -export
-          host.consumptionHistory[intervalIndex].push(gridPower);
-
-          // Keep only last N days
-          if (host.consumptionHistory[intervalIndex].length > forecastDays) {
-            host.consumptionHistory[intervalIndex].shift();
-          }
+          appendSample(host.consumptionHistory, intervalIndex, gridPower, forecastDays);
         }
       } catch (error) {
         // Grid device not found or error - not critical
@@ -83,25 +103,14 @@ async function collectCurrentData(host) {
     const batteryDeviceId = typeof host.getSetting === 'function' ? host.getSetting('battery_device_id') : '';
     if (batteryDeviceId && batteryDeviceId.trim() !== '') {
       try {
-        const batteryDevice = host.getDeviceById('rct-power-storage-dc', batteryDeviceId);
+        batteryDevice = host.getDeviceById('rct-power-storage-dc', batteryDeviceId);
 
         if (batteryDevice) {
           // Battery driver provides measure_power
           const batteryPower = host.getCapabilitySafe(batteryDevice, 'measure_power');
           latestBatteryPower = (typeof batteryPower === 'number' && Number.isFinite(batteryPower)) ? batteryPower : null;
 
-          if (typeof batteryPower === 'number' && Number.isFinite(batteryPower)) {
-            if (!host.batteryHistory[intervalIndex]) {
-              host.batteryHistory[intervalIndex] = [];
-            }
-
-            host.batteryHistory[intervalIndex].push(batteryPower);
-
-            // Keep only last N days
-            if (host.batteryHistory[intervalIndex].length > forecastDays) {
-              host.batteryHistory[intervalIndex].shift();
-            }
-          }
+          appendSample(host.batteryHistory, intervalIndex, batteryPower, forecastDays);
 
           // Track charging events with prices for cost calculation
           // Always call this regardless of current power to track meter deltas
@@ -111,6 +120,15 @@ async function collectCurrentData(host) {
         // Battery device not found or error - not critical
         host.logThrottled('battery-device-error', 5 * 60 * 1000, 'Battery device not accessible:', error.message);
       }
+    }
+
+    const sources = [[gridDevice, latestGridPower, 1]];
+    if (solarDeviceId?.trim()) sources.push([solarDevice, latestSolarPower, 2]);
+    if (batteryDeviceId?.trim()) sources.push([batteryDevice, latestBatteryPower, 1]);
+    if (aligned(host, sources, now.getTime())) {
+      const load = houseLoadWatts(latestGridPower, latestSolarPower ?? 0, latestBatteryPower ?? 0);
+      if (!host.houseLoadHistory) host.houseLoadHistory = {};
+      appendSample(host.houseLoadHistory, intervalIndex, load, forecastDays);
     }
 
     if (typeof host.updateLiveEnergyState === 'function') {
