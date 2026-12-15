@@ -80,6 +80,29 @@ test.each([[-200, 700, 200, 'charge'], [200, 300, -200, 'discharge']])(
   },
 );
 
+// Synthetic register values exercise the driver, not the physical inverter's sign convention.
+test.each([
+  [-1000, 1000, 2.25, 3],
+  [1000, -1000, 2, 3.25],
+])(
+  'RCT %i W maps to Homey %i W and increments only the matching energy meter',
+  async (raw, power, charged, discharged) => {
+    const { battery } = await fixture(raw);
+    await battery.setCapabilityValue('meter_power.charged', 2);
+    await battery.setCapabilityValue('meter_power.discharged', 3);
+
+    // Two samples at a steady 1 kW, 15 minutes apart, represent 0.25 kWh.
+    jest.setSystemTime(start + 15 * 60 * 1000);
+    await battery.updateDeviceData();
+
+    expect(battery.setAvailable).toHaveBeenCalledTimes(2);
+    expect(battery.getCapabilityValue('battery_power')).toBe(raw);
+    expect(battery.getCapabilityValue('measure_power')).toBe(power);
+    expect(battery.getCapabilityValue('meter_power.charged')).toBe(charged);
+    expect(battery.getCapabilityValue('meter_power.discharged')).toBe(discharged);
+  },
+);
+
 test('lost PV connection leaves numeric 1000 W alongside fresh 500 W import and idle battery', async function lost() {
   const { host, solar, poll } = await fixture();
   solar.ensureConnection = async () => false;
