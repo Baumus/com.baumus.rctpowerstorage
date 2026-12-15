@@ -86,6 +86,15 @@ describe('optimizer settings commit', function() {
     jest.useRealTimers();
   });
 
+  test('changing only the inactive margin does not invalidate dispatch', async function() {
+    const { host, change } = fixture();
+    const strategy = host.currentStrategy;
+    await change({ min_profit_cent_per_kwh: 3 });
+    expect(host.currentStrategy).toBe(strategy);
+    expect(host.releaseOverride).not.toHaveBeenCalled();
+    expect(host.calculateOptimalStrategy).not.toHaveBeenCalled();
+  });
+
   for (const patch of [
     { min_soc_threshold: 0 },
     { grid_device_id: 'meter' },
@@ -114,7 +123,6 @@ describe('optimizer settings commit', function() {
           normalizedTargetSoc: 0.9,
           normalizedChargePowerKW: 4,
           normalizedEfficiencyLoss: 0.05,
-          normalizedMinProfitEurPerKWh: 0.03,
           normalizedExpensivePriceFactor: 1.2,
         });
       }

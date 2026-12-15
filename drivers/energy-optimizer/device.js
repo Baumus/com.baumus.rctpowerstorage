@@ -16,7 +16,6 @@ const {
   DEFAULT_MIN_SOC_THRESHOLD,
   DEFAULT_EFFICIENCY_LOSS_PERCENT,
   DEFAULT_EXPENSIVE_PRICE_FACTOR,
-  DEFAULT_MIN_PROFIT_CENT_PER_KWH,
   DEFAULT_FORECAST_DAYS,
 } = require('./constants');
 
@@ -46,7 +45,6 @@ const optimizerRanges = {
   charge_power_kw: [1, 10],
   battery_efficiency_loss: [0, 25],
   expensive_price_factor: [1, 1.5],
-  min_profit_cent_per_kwh: [0, 20],
   forecast_days: [1, 14],
   daily_fetch_hour: [0, 23],
 };
@@ -218,9 +216,6 @@ class EnergyOptimizerDevice extends RCTDevice {
 
     const efficiencyLoss = Number(read('battery_efficiency_loss', DEFAULT_EFFICIENCY_LOSS_PERCENT));
     this.normalizedEfficiencyLoss = Math.min(50, Math.max(0, efficiencyLoss)) / 100;
-
-    const minProfitCent = Number(read('min_profit_cent_per_kwh', DEFAULT_MIN_PROFIT_CENT_PER_KWH));
-    this.normalizedMinProfitEurPerKWh = minProfitCent / 100;
 
     const expensivePriceFactor = Number(read('expensive_price_factor', DEFAULT_EXPENSIVE_PRICE_FACTOR));
     this.normalizedExpensivePriceFactor = expensivePriceFactor > 0 ? expensivePriceFactor : DEFAULT_EXPENSIVE_PRICE_FACTOR;

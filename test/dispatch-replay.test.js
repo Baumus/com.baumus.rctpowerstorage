@@ -99,7 +99,7 @@ test('35 reproducible days: fixed reference, balanced terminal storage and lower
   expect(parts.budget + parts.immediateNormal).toBeCloseTo(delta, 10);
   expect(report()).toEqual(rows);
   rows.forEach(({
-    normal, frozen, auditReconstruction, candidate, bound, changedModes, vsFrozen, vsAuditReconstruction,
+    day: dayNumber, normal, frozen, auditReconstruction, candidate, bound, changedModes, vsFrozen, vsAuditReconstruction,
   }) => {
     [normal, frozen, auditReconstruction, candidate].forEach((run) => {
       expect(run.soc).toBeCloseTo(0.2, 8);
@@ -108,7 +108,13 @@ test('35 reproducible days: fixed reference, balanced terminal storage and lower
     });
     expect(auditReconstruction.actions).toBe(frozen.actions);
     expect(vsAuditReconstruction).toBeCloseTo(0, 8);
-    expect(changedModes).toBe(0);
+    // Import-only dispatch shifts four holds/normal slots on these cloud days.
+    const shifted = [18, 25, 32].includes(dayNumber);
+    expect(changedModes).toBe(shifted ? 4 : 0);
+    if (shifted) {
+      expect(candidate.actions).toBe('CCHHNNNNNNNNNHHHHNNNNH');
+      expect(candidate.deviation).toBeCloseTo(auditReconstruction.deviation, 8);
+    }
     expect(vsFrozen).toBeCloseTo(0, 8);
   });
   expect(rows[1].candidate.bill).toBeCloseTo(5.42977778, 6);

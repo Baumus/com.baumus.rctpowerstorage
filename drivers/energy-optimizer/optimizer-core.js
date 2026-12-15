@@ -273,9 +273,6 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     gridBlockedUntil,
     intervalHours = 0.25,
     efficiencyLoss,
-    // Optional economics/constraints
-    batteryCostEurPerKWh,
-    minProfitEurPerKWh,
     minEnergyKWh,
     forecastOptions,
   } = params;
@@ -321,18 +318,6 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
   const etaCharge = 1 - efficiencyLoss;
   const etaDischarge = 1 - efficiencyLoss;
 
-  const safeEtaDischarge = etaDischarge > 0 ? etaDischarge : 1;
-
-  // Battery cost basis applies to energy that is already stored at optimization start.
-  // We model discharge split into:
-  // - d0_t: discharge delivered from existing energy (pays cost basis)
-  // - d1_t: discharge delivered from newly charged energy (pays charge cost at charge-time)
-  const hasBatteryCostBasis = Number.isFinite(batteryCostEurPerKWh) && batteryCostEurPerKWh > 0;
-  const effectiveMinProfitEurPerKWh = Number.isFinite(minProfitEurPerKWh) ? Math.max(0, minProfitEurPerKWh) : 0;
-  const effectiveBatteryCostPerDeliveredKWh = hasBatteryCostBasis
-    ? (batteryCostEurPerKWh / safeEtaDischarge)
-    : 0;
-
   const configuredMinEnergyKWh = Number.isFinite(minEnergyKWh) ? Math.max(0, minEnergyKWh) : 0;
   const effectiveMinEnergyKWh = Math.min(
     Math.min(configuredMinEnergyKWh, maxEnergyKWh),
@@ -350,10 +335,6 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     if (effectiveMinEnergyKWh > 0) {
       logger.log(`Min energy constraint: ${effectiveMinEnergyKWh.toFixed(2)} kWh`);
     }
-    if (hasBatteryCostBasis) {
-      logger.log(`Battery cost basis (stored): €${batteryCostEurPerKWh.toFixed(4)}/kWh (delivered: €${effectiveBatteryCostPerDeliveredKWh.toFixed(4)}/kWh)`);
-    }
-    logger.log(`Solar feed-in opportunity cost: €${SOLAR_FEED_IN_TARIFF_EUR_PER_KWH.toFixed(3)}/kWh`);
   }
 
   // 2) Build LP model
@@ -367,9 +348,7 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
   const { constraints } = model;
   const { variables } = model;
 
-  // Baseline net cost (without using the battery):
-  // - pay import at dynamic spot price
-  // - earn export revenue for solar surplus at a fixed feed-in tariff
+  // Forecast import bill without the battery (no export credit).
   const fractions = indexedData.map(({ startsAt }) => {
     const start = Date.parse(startsAt);
     return Number.isFinite(planningTime) && Number.isFinite(start)
@@ -377,9 +356,6 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
   });
   const baselineCost = importDemandKWhPerInterval.reduce(
     (sum, d, i) => sum + d * fractions[i] * indexedData[i].total,
-    0,
-  ) - solarSurplusKWhPerInterval.reduce(
-    (sum, s, i) => sum + s * fractions[i] * SOLAR_FEED_IN_TARIFF_EUR_PER_KWH,
     0,
   );
 
@@ -398,30 +374,12 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     const sVar = `s_${t}`;
     const eVar = `e_${t}`;
 
-    // Variables with cost coefficients:
-    // - c_t: grid energy used for charging (kWh)
-    // - sc_t: solar surplus used for charging (kWh) => opportunity cost is lost feed-in revenue
-    // - d0_t: discharge delivered from existing battery energy (kWh delivered)
-    // - d1_t: discharge delivered from newly charged energy (kWh delivered)
-    // Net cost effects vs baseline:
-    // - Charging from grid increases import cost: +price * c_t
-    // - Charging from solar reduces export revenue: +feedIn * sc_t
-    // - Discharging reduces import: -price * (d0_t + d1_t)
-    // Additional economics:
-    // - Existing energy has cost basis per delivered kWh: +(batteryCost/etaDischarge) * d0_t
-    // - Apply minimum profit margin as an additional cost per delivered kWh: +minProfit * (d0_t + d1_t)
-    variables[cVar] = {
-      totalCost: price,
-    };
-    variables[scVar] = {
-      totalCost: SOLAR_FEED_IN_TARIFF_EUR_PER_KWH,
-    };
-    variables[d0Var] = {
-      totalCost: (-price) + effectiveMinProfitEurPerKWh + (hasBatteryCostBasis ? effectiveBatteryCostPerDeliveredKWh : 0),
-    };
-    variables[d1Var] = {
-      totalCost: (-price) + effectiveMinProfitEurPerKWh,
-    };
+    // Only grid charging increases import. Both discharge sources avoid
+    // the same slot price; historical inventory costs belong to reporting.
+    variables[cVar] = { totalCost: price };
+    variables[scVar] = { totalCost: 0 };
+    variables[d0Var] = { totalCost: -price };
+    variables[d1Var] = { totalCost: -price };
     variables[sVar] = {
       totalCost: 0,
     };
@@ -654,6 +612,7 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
       }
 
       if (solarCharge > EPS) {
+        // Legacy ledger valuation for display, not part of the import bill.
         const solarCostEur = solarCharge * SOLAR_FEED_IN_TARIFF_EUR_PER_KWH;
         totalSolarChargeCostEur += solarCostEur;
         plannedChargeParts.push({
