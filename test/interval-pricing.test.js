@@ -5,6 +5,8 @@
 const { trackBatteryCharging } = require('../drivers/energy-optimizer/services/battery-tracking');
 const { calculateBatteryEnergyCost, createChargeEntry } = require('../drivers/energy-optimizer/battery-cost-core');
 
+const { summarizeSavingsHistory, rebuildSavingsHistoryFromChargeLog } = require('../drivers/energy-optimizer/services/savings-history');
+
 const start = '2026-01-15T18:00:00+01:00';
 
 function makeHost(time = start, prices = [0.12, 0.40], inventory = []) {
@@ -55,6 +57,51 @@ describe('interval pricing', function() {
     const host = makeHost(start, [0.12, 0.40], [createChargeEntry({ chargedKWh: 2, gridPrice: 0 })]);
     await host.read(15, 0, 1.5);
     expect(host.savingsHistory['2026-01-15'].realizedSavingsEur).toBeCloseTo(0.18);
+  });
+
+  test('two slots retain 0.03 kWh and €0.012 before display rounding', async function() {
+    const host = makeHost(start, [0.4, 0.4], [createChargeEntry({ chargedKWh: 2, gridPrice: 0 })]);
+    await host.read(30, 0, 0.03);
+    const day = host.savingsHistory['2026-01-15'];
+    expect(day).toMatchObject({
+      dischargedKWh: expect.closeTo(0.03, 10),
+      realizedSavingsEur: expect.closeTo(0.012, 10),
+    });
+    expect(summarizeSavingsHistory(host.savingsHistory).lifetimeEur).toBe(0.01);
+    expect(rebuildSavingsHistoryFromChargeLog(host.batteryChargeLog)).toEqual(host.savingsHistory);
+  });
+
+  test('legacy totals retain small increments across repeated store reloads', async function() {
+    const host = makeHost(start, [0.4], [createChargeEntry({ chargedKWh: 2, gridPrice: 0 })]);
+    const dayKey = '2026-01-15';
+    host.savingsHistory[dayKey] = {
+      dayKey, dischargedKWh: 1, realizedSavingsEur: 0.12, eventCount: 1,
+    };
+    for (let i = 1; i <= 10; i++) {
+      await host.read(i, 0, i * 0.003);
+      const store = JSON.parse(JSON.stringify(Object.fromEntries(host.queueStoreValue.mock.calls)));
+      host.queueStoreValue.mockClear();
+      host.savingsHistory = store.savings_history;
+      host.batteryChargeLog = store.battery_charge_log;
+    }
+    expect(host.savingsHistory[dayKey]).toMatchObject({
+      dischargedKWh: expect.closeTo(1.03, 10),
+      realizedSavingsEur: expect.closeTo(0.132, 10),
+      eventCount: 11,
+    });
+    expect(summarizeSavingsHistory(host.savingsHistory).lifetimeEur).toBe(0.13);
+  });
+
+  test('Berlin midnight separates fractional totals without netting losses', async function() {
+    const host = makeHost('2026-01-15T23:45:00+01:00', [0.4, 0.4, -0.4], [createChargeEntry({ chargedKWh: 2, gridPrice: 0 })]);
+    await host.read(45, 0, 0.045);
+    const first = host.savingsHistory['2026-01-15'];
+    const second = host.savingsHistory['2026-01-16'];
+    expect(first.dischargedKWh).toBeCloseTo(0.015, 10);
+    expect(second.dischargedKWh).toBeCloseTo(0.03, 10);
+    expect(first.realizedSavingsEur).toBeCloseTo(0.006, 10);
+    expect(second.realizedSavingsEur).toBeCloseTo(0.006, 10);
+    expect(summarizeSavingsHistory(host.savingsHistory).currentMonthEur).toBe(0.01);
   });
 
   test('delayed discharge splits Berlin days by elapsed time', async function() {
