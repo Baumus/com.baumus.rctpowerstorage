@@ -196,7 +196,7 @@ async function handback(host, epoch, reason) {
   if (host.controlStopped || host.controlEpoch !== epoch) return false;
   const key = host.releasePending ? 'status.release_pending' : 'status.battery_use_enabled';
   await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__(key));
-  if (host.releasePending) return false;
+  if (host.releasePending || host.controlStopped || host.controlEpoch !== epoch || host.delivery?.running) return false;
   host.lastBatteryMode = BATTERY_MODE.NORMAL;
   host.updateLiveEnergyState?.({ decisionMode: BATTERY_MODE.NORMAL, decisionReason: reason });
   if (interrupted?.running && interrupted.charge) {
@@ -225,6 +225,7 @@ async function checkActiveSoc(host, epoch) {
 }
 
 async function executeOptimizationStrategy(host, epoch) {
+  const precedingRelease = host.ownerRelease;
   host.log('\n🔄 === EXECUTING OPTIMIZATION STRATEGY ===');
   let now = new Date();
   host.log(`Timestamp: ${now.toLocaleString('de-DE', { timeZone: 'Europe/Berlin' })}`);
@@ -383,6 +384,28 @@ async function executeOptimizationStrategy(host, epoch) {
       if (host.controlEpoch !== epoch || host.controlStopped) return false;
       if (result === 'active') return true;
       if (result === 'skip' || host.currentStrategy !== plan) return handback(host, epoch, 'Slot unavailable');
+    }
+    // Prepare first so the wait consumes, never extends, the original budget.
+    const release = host.ownerRelease || precedingRelease;
+    if (release) {
+      if (decision.slot) decision.slot.waitingForOwner = true;
+      await release.done;
+      if (host.controlStopped || host.deleted || host.controlEpoch !== epoch) return false;
+      const valid = () => !host.ownerRelease && !host.releasePending && host.currentStrategy === plan
+        && !plan.invalid && (!decision.slot || (host.delivery === decision.slot && Date.now() < decision.slot.deadline))
+        && Date.now() < expires;
+      if (!valid()) {
+        if (decision.slot && host.delivery === decision.slot) delivery.stop(host);
+        return false;
+      }
+      const fresh = await sampleSoc(host, batteryDevice);
+      if (host.controlStopped || host.deleted || host.controlEpoch !== epoch) return false;
+      if (!valid() || fresh.value === null
+        || (decision.mode === BATTERY_MODE.CHARGE && !canGridCharge(fresh.value, gridTarget(host)))) {
+        if (decision.slot && host.delivery === decision.slot) delivery.stop(host);
+        return false;
+      }
+      if (decision.slot) decision.slot.waitingForOwner = false;
     }
     const applied = await host.applyBatteryMode(batteryDevice, decision, epoch);
     if (host.controlEpoch !== epoch) return false;

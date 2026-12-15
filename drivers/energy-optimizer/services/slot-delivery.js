@@ -73,6 +73,8 @@ async function settle(host, slot, reason, released = false) {
 async function finish(host, slot, reason) {
   if (host.delivery !== slot) return;
   stop(host);
+  // An expired reservation waiting for ownership never dispatched anything.
+  if (slot.waitingForOwner && !slot.running) return;
   await settle(host, slot, reason);
 }
 

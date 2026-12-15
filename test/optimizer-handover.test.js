@@ -181,6 +181,108 @@ describe('Energy Optimizer tile', function() {
     };
   }
 
+  async function crossing() {
+    jest.setSystemTime(new Date('2025-01-15T17:14:00Z'));
+    const state = await metered({ left: 60 });
+    const { host } = state;
+    const cleanup = Promise.withResolvers();
+    const unset = host.unsetStoreValue.getMockImplementation();
+    host.unsetStoreValue.mockImplementationOnce(async (key) => {
+      await cleanup.promise;
+      return unset(key);
+    });
+    const startsAt = '2025-01-15T17:15:00.000Z';
+    host.priceCache.push({ startsAt, total: 0.1 });
+    optimizeStrategyWithLp.mockReturnValue({
+      ...plan(), chargeIntervals: [{ startsAt, plannedGridEnergyKWh: 0.1 }],
+    });
+    await jest.advanceTimersByTimeAsync(60000);
+    expect(host.unsetStoreValue).toHaveBeenCalledWith('controlled_battery');
+    const tick = host.updateDeviceData();
+    await jest.advanceTimersByTimeAsync(1000);
+    return { ...state, cleanup, tick };
+  }
+
+  test('F3: old deadline cleanup cannot remove the next slot ownership', async function() {
+    const {
+      host, conn, battery, cleanup, tick,
+    } = await crossing();
+    cleanup.resolve();
+    await tick;
+    await jest.advanceTimersByTimeAsync(0);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal, ...full]);
+    const owned = [host.controlledId, host.getStoreValue('controlled_battery'), host.controlledBattery === battery];
+    await jest.advanceTimersByTimeAsync(59000);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal, ...full, ...normal]);
+    expect(owned).toEqual(['battery', 'battery', true]);
+    expect(host.getStoreValue('controlled_battery')).toBeUndefined();
+  });
+
+  test('F3: OFF while waiting cancels the takeover without deadlock', async function() {
+    const {
+      toggle, cleanup, tick, conn, host,
+    } = await crossing();
+    const off = toggle(false);
+    cleanup.resolve();
+    await Promise.all([tick, off]);
+    await jest.advanceTimersByTimeAsync(60000);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    expect(host.controlledId).toBeNull();
+    expect(host.delivery).toBeNull();
+  });
+
+  async function cancelledCrossing(reason) {
+    const {
+      cleanup, tick, conn, host, battery,
+    } = await crossing();
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    if (reason === 'expired') await jest.advanceTimersByTimeAsync(10000);
+    if (reason === 'deadline') await jest.advanceTimersByTimeAsync(60000);
+    if (reason === 'plan') host.currentStrategy = { ...host.currentStrategy };
+    if (reason === 'target') battery.readControlSoc = jest.fn(async () => 99);
+    if (reason === 'unknown') battery.readControlSoc = jest.fn(async () => null);
+    if (reason === 'failed') cleanup.reject(new Error('store unavailable'));
+    else cleanup.resolve();
+    await tick;
+    await jest.advanceTimersByTimeAsync(60000);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    expect(host.delivery).toBeNull();
+    if (reason === 'failed') {
+      expect(host.releasePending).toBe(true);
+      expect(host.unsetStoreValue).toHaveBeenCalledTimes(1);
+    }
+  }
+
+  test('F3: expired SoC or deadline cannot authorize a delayed write', async function() {
+    await cancelledCrossing('expired');
+    await cancelledCrossing('deadline');
+  });
+
+  test('F3: replaced plan, target and unknown SoC prevent takeover', async function() {
+    await cancelledCrossing('plan');
+    await cancelledCrossing('target');
+    await cancelledCrossing('unknown');
+  });
+
+  test('F3: failed owner cleanup stays pending without a blind retry', async function() {
+    await cancelledCrossing('failed');
+  });
+
+  test('F3: new owner still monitors SoC before the second deadline', async function() {
+    const {
+      cleanup, tick, host, conn,
+    } = await crossing();
+    cleanup.resolve();
+    await tick;
+    await jest.advanceTimersByTimeAsync(5000);
+    conn.queryFloat32.mockResolvedValueOnce(0.99);
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual([...full, ...normal, ...full, ...normal]);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+    await jest.advanceTimersByTimeAsync(60000);
+    expect(conn.write).toHaveBeenCalledTimes(12);
+  });
+
   test('F1: confirmed ownership survives unsetWarning rejection until 60 s', async function() {
     const { conn, battery, host } = await metered({
       beforeOn: (device) => device.unsetWarning.mockRejectedValueOnce(new Error('warning failed')),

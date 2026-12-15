@@ -392,7 +392,26 @@ class EnergyOptimizerDevice extends RCTDevice {
     delivery.stop(this);
     const epoch = this.controlEpoch;
     this.lastBatteryMode = null;
-    if (!this.controlledId) return;
+    // The inverter queue ends before Homey's asynchronous owner cleanup.
+    // Keep that cleanup inside the release barrier too, but never queue a
+    // release behind an apply that may itself need to release another device.
+    const previous = this.ownerRelease;
+    if (previous && previous.epoch === epoch) {
+      await previous.done;
+      return;
+    }
+    const run = () => this.clearOverride(writable, epoch);
+    const task = { epoch, done: previous ? previous.done.then(run) : run() };
+    this.ownerRelease = task;
+    try {
+      await task.done;
+    } finally {
+      if (this.ownerRelease === task) this.ownerRelease = null;
+    }
+  }
+
+  async clearOverride(writable, epoch) {
+    if (epoch !== this.controlEpoch || !this.controlledId) return;
     try {
       const battery = this.controlledBattery || this.getDeviceById('rct-power-storage-dc', this.controlledId);
       if (!battery || battery.deleted || battery.getData().id !== this.controlledId) {
@@ -687,7 +706,7 @@ class EnergyOptimizerDevice extends RCTDevice {
    */
   async applyBatteryMode(batteryDevice, decision, epoch = this.controlEpoch) {
     const plan = this.currentStrategy;
-    const current = () => !this.controlStopped && !this.deleted && epoch === this.controlEpoch
+    const current = () => !this.ownerRelease && !this.controlStopped && !this.deleted && epoch === this.controlEpoch
       && (!decision.slot?.charge || (this.delivery === decision.slot && Date.now() < decision.slot.deadline))
       && Boolean(plan) && plan === this.currentStrategy && !plan.invalid
       && (decision.mode === 'NORMAL' || Date.now() < decision.socExpires);
