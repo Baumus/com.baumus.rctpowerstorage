@@ -330,6 +330,36 @@ describe('Energy Optimizer tile', function() {
     expect(battery.setCapSOCStrategy).not.toHaveBeenCalled();
   });
 
+  test('unknown delivery blocks later plans until fresh reads confirm defaults', async function() {
+    const { battery, conn, values } = fixture();
+    const control = { owner: 'optimizer', override: true, current: () => true };
+    conn.write.mockImplementationOnce(async (reg, value) => {
+      values.set(reg, value);
+      throw new Error('lost acknowledgement');
+    });
+    await expect(battery.enableGridCharging(control)).rejects.toThrow('unknown');
+    battery.conn = conn;
+    expect(battery.getStoreValue('optimizer_override')).toMatchObject({ uncertain: true });
+    conn.write.mockClear();
+    battery.setWarning.mockClear();
+    normal.forEach(([reg, value]) => conn.cache.entries.set(reg.id, value));
+    await expect(battery.enableGridCharging(control)).rejects.toThrow('not confirmed');
+    expect(conn.cache.entries.size).toBe(0);
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(battery.setWarning).toHaveBeenCalled();
+
+    values.set(strategy, SOCStrategy.SCHEDULE);
+    conn.query.mockRejectedValueOnce(new Error('offline'));
+    await expect(battery.enableDefaultOperatingMode({ ...control, override: false })).rejects.toThrow('offline');
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(battery.getStoreValue('optimizer_override')).toMatchObject({ uncertain: true });
+
+    await expect(battery.enableGridCharging(control)).resolves.toBe(true);
+    expect(conn.write.mock.calls).toEqual(charge);
+    expect(battery.getStoreValue('optimizer_override')).toHaveProperty('expected');
+    expect(battery.unsetWarning).toHaveBeenCalled();
+  });
+
   test('closed pooled connection is replaced before the next request', async function() {
     const { battery } = fixture();
     battery.getStoreValue = (key) => ({ address: 'offline', port: 8899 }[key]);
@@ -579,6 +609,9 @@ describe('Energy Optimizer tile', function() {
     await toggle(false);
     expect(conn.write.mock.calls).toEqual(charge);
     await toggle(true);
+    expect(conn.write.mock.calls).toEqual(charge);
+    normal.forEach(([reg, value]) => values.set(reg, value));
+    await host.executeOptimizationStrategy();
     conn.write.mockRejectedValueOnce(new Error('timeout'));
     await toggle(false);
     battery.conn = conn;

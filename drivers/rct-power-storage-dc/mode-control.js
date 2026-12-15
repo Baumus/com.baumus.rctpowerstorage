@@ -99,10 +99,25 @@ function apply(device, operation, control) {
     let expected;
     let started = false;
     let wrote = false;
-    const previous = device.getStoreValue(KEY);
+    let previous = device.getStoreValue(KEY);
+    if (previous?.uncertain) {
+      // An unverified write cannot establish ownership, even if the new
+      // request matches it. Only confirmed defaults permit automatic re-entry.
+      try {
+        expected = await readMode(device);
+        if (!same(expected, defaults(device))) {
+          throw new Error('Inverter override not confirmed; check manually');
+        }
+        await clear(device);
+        previous = null;
+      } catch (error) {
+        return warn(device, error);
+      }
+      if (!current()) return false;
+    }
     const before = async () => {
       if (!current()) return false;
-      if (override) expected = await readMode(device);
+      if (override && !expected) expected = await readMode(device);
       if (!current()) return false;
       // A crash or failed verification must never confer ownership.
       await device.setStoreValue(KEY, { owner, uncertain: true });
