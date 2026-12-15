@@ -13,12 +13,11 @@ jest.mock('homey', () => ({
 
   },
 }), { virtual: true });
-jest.mock('../drivers/energy-optimizer/optimizer-core', () => ({
-  ...jest.requireActual('../drivers/energy-optimizer/optimizer-core'),
+jest.mock('../drivers/energy-optimizer/plan-worker', () => ({
   optimizeStrategyWithLp: jest.fn(),
 }));
 
-const { optimizeStrategyWithLp } = require('../drivers/energy-optimizer/optimizer-core');
+const { optimizeStrategyWithLp } = require('../drivers/energy-optimizer/plan-worker');
 const Optimizer = require('../drivers/energy-optimizer/device');
 const Battery = require('../drivers/rct-power-storage-dc/device');
 const { Identifier, SOCStrategy } = require('../lib/rctjavalib/datagram');
@@ -1452,6 +1451,34 @@ describe('Energy Optimizer tile', function() {
     await restarted.host.onDeleted();
     await restarted.host.onDeleted();
     expect(conn.write.mock.calls).toEqual([...hold, ...normal]);
+  });
+
+  test('unknown measured SoC clears the old plan and releases without solving', async function() {
+    const { boot, conn } = fixture();
+    const { host, toggle } = await boot();
+    await toggle(true);
+    optimizeStrategyWithLp.mockClear();
+    await host.calculateOptimalStrategy({ force: true, measuredSoc: null });
+    expect(optimizeStrategyWithLp).not.toHaveBeenCalled();
+    expect(host.currentStrategy).toBeNull();
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
+  });
+
+  test('a late plan cannot undo a failed replan or reinstate the old override', async function() {
+    const { boot, conn } = fixture();
+    const { host, toggle } = await boot();
+    await toggle(true);
+    const pending = Promise.withResolvers();
+    optimizeStrategyWithLp.mockReturnValueOnce(pending.promise);
+    const old = host.calculateOptimalStrategy({ force: true });
+    expect(host.currentStrategy).toBeNull();
+    optimizeStrategyWithLp.mockResolvedValueOnce(null);
+    await host.calculateOptimalStrategy({ force: true });
+    pending.resolve(plan());
+    await old;
+    expect(host.currentStrategy.invalid).toBe(true);
+    expect(host.currentStrategy.chargeIntervals).toEqual([]);
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
   });
 
   test('expired prices, solver null and exception release while ON, valid plan resumes', async function() {

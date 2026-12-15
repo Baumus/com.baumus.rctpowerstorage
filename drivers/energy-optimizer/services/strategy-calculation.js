@@ -1,6 +1,6 @@
 'use strict';
 
-const { optimizeStrategyWithLp } = require('../optimizer-core');
+const { optimizeStrategyWithLp } = require('../plan-worker');
 const {
   filterCurrentAndFutureIntervals,
   enrichPriceData,
@@ -128,15 +128,6 @@ function getSunriseRecalcTrigger(host, now) {
   return { force: false, reason: null };
 }
 
-// Try to load LP solver from submodule
-let lpSolver;
-try {
-  // eslint-disable-next-line global-require
-  lpSolver = require('../../../lib/javascript-lp-solver/src/main');
-} catch (error) {
-  // LP solver not available
-}
-
 function serializeStrategyInput(value) {
   if (value === null || value === undefined) {
     return '';
@@ -165,7 +156,7 @@ function getStrategyInputHash(host) {
   const batteryDeviceId = host.getSettingOrDefault('battery_device_id', '');
   const batteryDevice = host.getDeviceById('rct-power-storage-dc', batteryDeviceId);
   const socValue = host.getCapabilitySafe(batteryDevice, 'measure_battery');
-  const soc = Number.isFinite(socValue) ? socValue : 0;
+  const soc = Number.isFinite(socValue) ? socValue : NaN;
 
   const nowQuarterBucket = Math.floor(Date.now() / (INTERVAL_MINUTES * 60 * 1000));
   const priceSignature = serializeStrategyInput(
@@ -227,6 +218,10 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
     host._lastStrategyInputHash = getStrategyInputHash(host);
   }
 
+  const epoch = host.controlEpoch;
+  const request = Symbol('plan');
+  host.pendingPlan = request;
+  host.currentStrategy = null;
   host.log('\n🔄 Recalculating optimization strategy with current battery status...');
 
   if (!host.priceCache.length) {
@@ -259,13 +254,12 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
     return;
   }
 
-  let currentSoc = 0;
-  const socValue = measuredSoc ?? host.getCapabilitySafe(batteryDevice, 'measure_battery');
-  if (socValue !== null) {
-    currentSoc = socValue / 100;
-  } else {
+  const socValue = measuredSoc === undefined ? host.getCapabilitySafe(batteryDevice, 'measure_battery') : measuredSoc;
+  if (!Number.isFinite(socValue) || socValue < 0 || socValue > 100) {
     host.log('Warning: Could not read current SoC from battery device');
+    return;
   }
+  const currentSoc = socValue / 100;
 
   const batteryCapacity = measuredCapacity ?? (parseFloat(batteryDevice.getSetting('battery_capacity')) || DEFAULT_BATTERY_CAPACITY_KWH);
   const chargePowerKW = host.normalizedChargePowerKW;
@@ -322,7 +316,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
   }
 
   // LP-only optimization
-  const lpResult = optimizeStrategyWithLp(
+  const lpResult = await optimizeStrategyWithLp(
     indexedData,
     {
       batteryCapacity,
@@ -350,11 +344,9 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
       batteryHistory: host.batteryHistory || {},
       houseLoadHistory: host.houseLoadHistory || {},
     },
-    {
-      lpSolver,
-      logger: host,
-    },
   );
+  if (host.pendingPlan !== request || epoch !== host.controlEpoch || host.deleted) return;
+  if (!lpResult) host._lastStrategyInputHash = null;
 
   if (lpResult) {
     const {

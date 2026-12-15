@@ -4,7 +4,7 @@
 
 jest.mock('homey', () => ({ Device: class {} }), { virtual: true });
 
-const core = require('../drivers/energy-optimizer/optimizer-core');
+const core = require('../drivers/energy-optimizer/plan-worker');
 
 const plan = jest.spyOn(core, 'optimizeStrategyWithLp');
 const Optimizer = require('../drivers/energy-optimizer/device');
@@ -206,7 +206,10 @@ describe('optimizer settings commit', function() {
       const {
         host, settings, change, pending, release,
       } = await delayedChange(first);
-      plan.mockClear();
+      // Test the settings/dispatch race, not host-dependent worker timing.
+      plan.mockClear().mockResolvedValue({
+        chargeIntervals: [], dischargeIntervals: [], totalChargeKWh: 0, totalDischargeKWh: 0, savings: 0,
+      });
       host.calculateOptimalStrategy = Optimizer.prototype.calculateOptimalStrategy;
       host.getDeviceById = () => ({ getSetting: () => 5000 });
       host.calculateBatteryEnergyCost = () => null;
