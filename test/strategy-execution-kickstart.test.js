@@ -81,7 +81,7 @@ describe('strategy-execution PV kickstart', () => {
       }),
       getCapabilitySafe: jest.fn().mockImplementation(() => 50),
       collectGridPower: jest.fn().mockResolvedValue(0),
-      applyBatteryMode: jest.fn().mockResolvedValue(undefined),
+      applyBatteryMode: jest.fn(async (_battery, decision) => decision.onKickstartConfirmed?.()),
       updateBatteryStatus: jest.fn().mockResolvedValue(undefined),
 
       priceCache: createPriceCache(),
@@ -99,6 +99,81 @@ describe('strategy-execution PV kickstart', () => {
     });
     return host;
   }
+
+  function realDispatch() {
+    const host = summer();
+    const battery = host.getDeviceById('rct-power-storage-dc');
+    battery.getData = () => ({ id: 'bat1' });
+    battery.enableDefaultOperatingMode = jest.fn().mockResolvedValue(true);
+    battery.disableBatteryDischarge = jest.fn().mockResolvedValue(true);
+    host.getData = () => ({ id: 'optimizer' });
+    host.setStoreValue = jest.fn();
+    host.logBatteryModeChange = jest.fn();
+    host.applyBatteryMode = Optimizer.prototype.applyBatteryMode;
+    return { host, battery };
+  }
+
+  async function checkReporting(action) {
+    const { host, battery } = realDispatch();
+    let finish;
+    const pending = new Promise((resolve) => {
+      finish = resolve;
+    });
+    host.setCapabilityValueIfChanged.mockImplementation(async (key, value) => {
+      if (key !== 'optimizer_status' || value !== 'status.battery_use_enabled') return;
+      if (action === 'reject') throw new Error('status unavailable');
+      await pending;
+    });
+    const start = Date.now();
+    const run = executeOptimizationStrategy(host);
+    if (action === 'reject') await expect(run).rejects.toThrow('status unavailable');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(battery.enableDefaultOperatingMode).toHaveBeenCalledTimes(1);
+    expect(host.pvKickstartAttemptsToday).toBe(1);
+    expect(host.pvKickstartLastTriggerMs).toBe(start);
+    expect(host.lastBatteryMode).toBe(BATTERY_MODE.NORMAL);
+    expect(jest.getTimerCount()).toBe(1);
+    if (action === 'stop') Optimizer.prototype.cancelControl.call(host);
+    await jest.advanceTimersByTimeAsync(299999);
+    expect(host.decisionInputs).not.toHaveBeenCalled();
+    await jest.advanceTimersByTimeAsync(1);
+    const expected = action === 'stop' ? 0 : 1;
+    expect(host.decisionInputs).toHaveBeenCalledTimes(expected);
+    expect(battery.disableBatteryDischarge).toHaveBeenCalledTimes(expected);
+    finish();
+    if (action !== 'reject') await run;
+    expect(host.logBatteryModeChange).not.toHaveBeenCalledWith(BATTERY_MODE.NORMAL, expect.anything());
+    if (expected) expect(host.lastBatteryMode).toBe(BATTERY_MODE.CONSTANT);
+    expect(host.pvKickstartAttemptsToday).toBe(1);
+    expect(jest.getTimerCount()).toBe(0);
+  }
+
+  it('reassesses at 08:05 after rejected status', checkReporting.bind(null, 'reject'));
+  it('reassesses at 08:05 before delayed status resolves', checkReporting.bind(null, 'delay'));
+  it('does not rearm after stop during reporting', checkReporting.bind(null, 'stop'));
+
+  it('ignores a NORMAL confirmation arriving after stop', async function lateWrite() {
+    const { host, battery } = realDispatch();
+    let finish;
+    battery.enableDefaultOperatingMode.mockImplementationOnce(() => new Promise((resolve) => {
+      finish = resolve;
+    }));
+    const run = executeOptimizationStrategy(host);
+    await jest.advanceTimersByTimeAsync(0);
+    Optimizer.prototype.cancelControl.call(host);
+    finish(true);
+    expect(await run).toBe(false);
+    expect(host.pvKickstartAttemptsToday || 0).toBe(0);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('does not count or schedule an unsuccessful NORMAL write', async function failedWrite() {
+    const { host, battery } = realDispatch();
+    battery.enableDefaultOperatingMode.mockResolvedValue(false);
+    expect(await executeOptimizationStrategy(host)).toBe(false);
+    expect(host.pvKickstartAttemptsToday || 0).toBe(0);
+    expect(jest.getTimerCount()).toBe(0);
+  });
 
   it('does not kickstart at 04:00 before winter sunrise', async function winter() {
     const host = createHost({ berlinNowIso: '2024-01-15T04:00:00+01:00' });

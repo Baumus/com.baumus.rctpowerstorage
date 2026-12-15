@@ -37,9 +37,14 @@ async function applyBatteryMode(host, batteryDevice, decision, control) {
 
       if (typeof batteryDevice.enableDefaultOperatingMode === 'function') {
         if (!await batteryDevice.enableDefaultOperatingMode(control)) return false;
+        if (decision.onKickstartConfirmed) {
+          if (!control.current()) return false;
+          decision.onKickstartConfirmed();
+        }
         decision.slot?.verified();
         host.log('   ✓ enableDefaultOperatingMode() completed successfully');
         await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__('status.battery_use_enabled'));
+        if (decision.kickstartSuperseded?.()) return false;
 
         if (lastMode !== mode) {
           await host.logBatteryModeChange(mode, priceInfo);

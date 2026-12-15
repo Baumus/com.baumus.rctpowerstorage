@@ -65,6 +65,7 @@ function scheduleKickstart(host, epoch, slot) {
   const attempt = {};
   host.pvKickstart = attempt;
   attempt.timer = host.homey.setTimeout(async () => {
+    attempt.expired = true;
     const current = () => host.pvKickstart === attempt && host.controlEpoch === epoch
       && !host.controlStopped && !host.deleted && host.getCapabilityValue('onoff')
       && slotStart(Date.now()) === slot && !host.ownerRelease && !host.releasePending;
@@ -85,6 +86,7 @@ function scheduleKickstart(host, epoch, slot) {
       if (host.pvKickstart === attempt) host.pvKickstart = null;
     }
   }, PV_KICKSTART_DURATION_MS);
+  return attempt;
 }
 
 function shouldKickstartPv(host, now, solarProductionW, sunriseMinutes) {
@@ -421,6 +423,14 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
     ...decision, socExpires: expires, dispatchSlot, inputs,
   };
 
+  const recordMode = () => {
+    host.lastBatteryMode = decision.mode;
+    if (typeof host.updateLiveEnergyState === 'function') {
+      host.updateLiveEnergyState({ decisionMode: decision.mode });
+    }
+  };
+  let confirmed;
+  const superseded = () => confirmed && (host.pvKickstart !== confirmed || confirmed.expired || !current());
   // Execute the decided mode
   try {
     // Older unquantified strategies retain their existing mode-only contract.
@@ -454,30 +464,32 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
       if (decision.slot) decision.slot.waitingForOwner = false;
     }
     if (!current()) return false;
+    if (kickstart) {
+      // The physical change starts the deadline, not the subsequent Homey report.
+      decision.kickstartSuperseded = superseded;
+      decision.onKickstartConfirmed = () => {
+        if (confirmed || !current() || host.currentStrategy !== plan || plan.invalid) return;
+        host.pvKickstartAttemptsToday = (host.pvKickstartAttemptsToday || 0) + 1;
+        host.pvKickstartLastTriggerMs = Date.now();
+        confirmed = scheduleKickstart(host, epoch, dispatchSlot);
+        recordMode();
+      };
+    }
     const applied = await host.applyBatteryMode(batteryDevice, decision, epoch);
-    if (!current()) return false;
+    if (!current() || superseded()) return false;
     if (applied === false) {
       if (decision.slot && host.delivery === decision.slot) return handback(host, epoch, 'Interrupted slot');
       if (Date.now() >= expires) return handback(host, epoch, 'Expired SoC');
       return false;
     }
 
-    if (kickstart && host.currentStrategy === plan && !plan.invalid) {
-      host.pvKickstartAttemptsToday = (host.pvKickstartAttemptsToday || 0) + 1;
-      host.pvKickstartLastTriggerMs = Date.now();
-      scheduleKickstart(host, epoch, dispatchSlot);
-    }
-
-    // Store current mode for next comparison
-    host.lastBatteryMode = decision.mode;
-    if (typeof host.updateLiveEnergyState === 'function') {
-      host.updateLiveEnergyState({ decisionMode: decision.mode });
-    }
+    if (!kickstart) recordMode();
 
     // Update battery status in current strategy (energy cost may have changed)
     await host.updateBatteryStatus(batteryDevice);
     return current();
   } catch (error) {
+    if (superseded()) throw error;
     // A reporting failure after verified dispatch must not disarm the deadline.
     if (decision.slot && host.delivery === decision.slot
       && (!decision.slot.running || !decision.slot.charge || error.code === 'BATTERY_NOT_NORMAL')) delivery.stop(host);
