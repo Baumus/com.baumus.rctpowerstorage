@@ -37,6 +37,7 @@ async function applyBatteryMode(host, batteryDevice, decision, control) {
 
       if (typeof batteryDevice.enableDefaultOperatingMode === 'function') {
         if (!await batteryDevice.enableDefaultOperatingMode(control)) return false;
+        decision.slot?.verified();
         host.log('   ✓ enableDefaultOperatingMode() completed successfully');
         await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__('status.battery_use_enabled'));
 
@@ -54,6 +55,7 @@ async function applyBatteryMode(host, batteryDevice, decision, control) {
 
       if (typeof batteryDevice.disableBatteryDischarge === 'function') {
         if (!await batteryDevice.disableBatteryDischarge(control)) return false;
+        decision.slot?.verified();
         host.log('   ✓ disableBatteryDischarge() completed successfully');
         await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__('status.solar_charging'));
 

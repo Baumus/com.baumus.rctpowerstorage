@@ -237,6 +237,7 @@ function decideBatteryMode(params) {
       }
       return {
         mode: BATTERY_MODE.CHARGE,
+        plannedGridEnergyKWh,
         intervalIndex: currentIntervalIndex,
         reason: `Planned grid charge interval (price: ${priceCache[currentIntervalIndex]?.total?.toFixed(4)} €/kWh)`,
       };

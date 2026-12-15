@@ -318,6 +318,26 @@ class MyDevice extends RCTDevice {
     throw failure;
   }
 
+  async matchesGridCharge(watts) {
+    return modeControl.matchesGridCharge(this, watts);
+  }
+
+  async readDelivery() {
+    await this.ensureConnection({ throwOnError: true });
+    const { conn } = this;
+    const began = Date.now();
+    const [raw, gridW] = await Promise.all([Identifier.BATTERY_POWER_W, Identifier.TOTAL_GRID_POWER_W]
+      .map((register) => {
+        conn.cache.entries.delete(register.id);
+        return conn.queryFloat32(register);
+      }));
+    const at = Date.now();
+    if (conn !== this.conn || at < began || !Number.isFinite(raw)) throw new Error('Invalid delivery pair');
+    return {
+      batteryW: -raw, gridW, at, span: at - began,
+    };
+  }
+
   // Control must not reuse a persisted Homey capability or substitute tower 1 on failure.
   async readControlSoc() {
     await this.ensureConnection({ throwOnError: true });
@@ -410,16 +430,19 @@ class MyDevice extends RCTDevice {
 
   // Set Inverter to enable grid charging mode
   async enableGridCharging(control) {
-    return modeControl.apply(this, (guard) => this.writeGridCharge(guard), control);
+    return modeControl.apply(this, (guard) => this.writeGridCharge(guard, control?.watts), control);
   }
 
-  async writeGridCharge(guard) {
+  async writeGridCharge(guard, watts) {
     this.log('enableGridCharging called');
     const isEnabled = await this.getSetting('enable_inverter_management');
     if (!isEnabled) {
       throw new Error('Inverter Management is disabled. Enable it in the device settings to use this action.');
     }
     const maxGridPower = await this.getSetting('max_grid_charge_power');
+    if (watts !== undefined && !(watts > 0 && watts <= maxGridPower && watts <= 6000)) {
+      throw new Error('Grid charge limit changed');
+    }
 
     let step = 'connection';
     try {
@@ -427,7 +450,7 @@ class MyDevice extends RCTDevice {
       step = 'strategy';
       if (!await modeControl.writeMode(this, [
         SOCStrategy.EXTERNAL,
-        -1 * maxGridPower,
+        -1 * (watts ?? maxGridPower),
         true,
       ], guard)) return;
       step = 'SOC reporting';

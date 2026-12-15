@@ -242,6 +242,9 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     currentSoc,
     targetSoc,
     chargePowerKW,
+    gridLimitW,
+    planningTime,
+    gridBlockedUntil,
     intervalHours = 0.25,
     efficiencyLoss,
     // Optional economics/constraints
@@ -341,19 +344,26 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
   // Baseline net cost (without using the battery):
   // - pay import at dynamic spot price
   // - earn export revenue for solar surplus at a fixed feed-in tariff
+  const fractions = indexedData.map(({ startsAt }) => {
+    const start = Date.parse(startsAt);
+    return Number.isFinite(planningTime) && Number.isFinite(start)
+      ? Math.max(0, Math.min(1, 1 - (planningTime - start) / (intervalHours * 3600000))) : 1;
+  });
   const baselineCost = importDemandKWhPerInterval.reduce(
-    (sum, d, i) => sum + d * indexedData[i].total,
+    (sum, d, i) => sum + d * fractions[i] * indexedData[i].total,
     0,
   ) - solarSurplusKWhPerInterval.reduce(
-    (sum, s) => sum + s * SOLAR_FEED_IN_TARIFF_EUR_PER_KWH,
+    (sum, s, i) => sum + s * fractions[i] * SOLAR_FEED_IN_TARIFF_EUR_PER_KWH,
     0,
   );
 
   // 3) Variables and constraints
   for (let t = 0; t < num; t += 1) {
     const price = indexedData[t].total;
-    const importDemand = importDemandKWhPerInterval[t];
-    const solarSurplus = solarSurplusKWhPerInterval[t];
+    const start = Date.parse(indexedData[t].startsAt);
+    const remaining = fractions[t];
+    const importDemand = importDemandKWhPerInterval[t] * remaining;
+    const solarSurplus = solarSurplusKWhPerInterval[t] * remaining;
 
     const cVar = `c_${t}`;
     const scVar = `sc_${t}`;
@@ -395,7 +405,12 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
 
     // Charge power: 0 <= c_t + sc_t <= energyPerInterval
     const cCapName = `cCap_${t}`;
-    constraints[cCapName] = { max: energyPerInterval };
+    constraints[cCapName] = { max: energyPerInterval * remaining };
+    if (Number.isFinite(gridLimitW) || start < gridBlockedUntil) {
+      const limit = start < gridBlockedUntil ? 0 : Math.max(0, Math.min(6000, gridLimitW));
+      constraints[`gridCap_${t}`] = { max: (limit * intervalHours * remaining) / 1000 };
+      variables[cVar][`gridCap_${t}`] = 1;
+    }
     variables[cVar][cCapName] = 1;
     variables[scVar][cCapName] = 1;
 
@@ -406,7 +421,7 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
 
     // Discharge power: 0 <= d0_t + d1_t <= maxDischargePerInterval
     const dCapName = `dCap_${t}`;
-    constraints[dCapName] = { max: maxDischargePerInterval };
+    constraints[dCapName] = { max: maxDischargePerInterval * remaining };
     variables[d0Var][dCapName] = 1;
     variables[d1Var][dCapName] = 1;
 

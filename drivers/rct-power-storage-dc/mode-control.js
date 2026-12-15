@@ -132,6 +132,7 @@ function apply(device, operation, control) {
         });
       }
       if (values.length < registers.length) cancelled = true;
+      else control.onVerified?.();
     };
     try {
       await operation({
@@ -184,4 +185,10 @@ function release(device, owner, allowWrite) {
   });
 }
 
-module.exports = { apply, release, writeMode };
+async function matchesGridCharge(device, watts) {
+  return enqueue(device, async () => same(await readMode(device), [SOCStrategy.toString(SOCStrategy.EXTERNAL), -watts, 1]));
+}
+
+module.exports = {
+  apply, release, writeMode, matchesGridCharge,
+};

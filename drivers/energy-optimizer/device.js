@@ -1,5 +1,6 @@
 'use strict';
 
+const delivery = require('./services/slot-delivery');
 const modeControl = require('../rct-power-storage-dc/mode-control');
 const RCTDevice = require('../../lib/rct-device');
 const {
@@ -280,6 +281,7 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.log('Optimizer toggled:', value);
 
     const wasRunning = !this.controlStopped;
+    if (value && wasRunning && this.delivery?.charge) return true;
     // Only consecutive OFF requests share a handover. An intervening ON
     // starts a new epoch even if its store write is still queued.
     if (!value && this.handover && this.handover.epoch === this.controlEpoch) {
@@ -319,6 +321,11 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.log('Starting Energy Optimizer...');
 
     try {
+      // Reconcile a persisted attempt before waiting on prices after restart.
+      if (this.controlledId && this.getStoreValue('grid_attempt_until') && !this.delivery) {
+        await this.releaseOverride(true);
+        if (epoch !== this.controlEpoch || this.releasePending) return;
+      }
       await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.starting'));
 
       // Validate configuration
@@ -367,6 +374,7 @@ class EnergyOptimizerDevice extends RCTDevice {
    * Stop the Energy Optimizer
    */
   cancelControl() {
+    delivery.stop(this);
     this.controlEpoch = (this.controlEpoch || 0) + 1;
     this.controlStopped = true;
     this.priceCache = [];
@@ -381,9 +389,29 @@ class EnergyOptimizerDevice extends RCTDevice {
   }
 
   async releaseOverride(writable) {
+    delivery.stop(this);
     const epoch = this.controlEpoch;
     this.lastBatteryMode = null;
-    if (!this.controlledId) return;
+    // The inverter queue ends before Homey's asynchronous owner cleanup.
+    // Keep that cleanup inside the release barrier too, but never queue a
+    // release behind an apply that may itself need to release another device.
+    const previous = this.ownerRelease;
+    if (previous && previous.epoch === epoch) {
+      await previous.done;
+      return;
+    }
+    const run = () => this.clearOverride(writable, epoch);
+    const task = { epoch, done: previous ? previous.done.then(run) : run() };
+    this.ownerRelease = task;
+    try {
+      await task.done;
+    } finally {
+      if (this.ownerRelease === task) this.ownerRelease = null;
+    }
+  }
+
+  async clearOverride(writable, epoch) {
+    if (epoch !== this.controlEpoch || !this.controlledId) return;
     try {
       const battery = this.controlledBattery || this.getDeviceById('rct-power-storage-dc', this.controlledId);
       if (!battery || battery.deleted || battery.getData().id !== this.controlledId) {
@@ -571,10 +599,10 @@ class EnergyOptimizerDevice extends RCTDevice {
    * Calculate optimal charging strategy based on price data
    * Uses cached price data - does NOT fetch from API
    */
-  async calculateOptimalStrategy({ force = false } = {}) {
+  async calculateOptimalStrategy({ force = false, measuredSoc } = {}) {
     const epoch = this.controlEpoch;
     try {
-      await strategyCalculationService.calculateOptimalStrategy(this, { force });
+      await strategyCalculationService.calculateOptimalStrategy(this, { force, measuredSoc });
     } catch (error) {
       if (epoch === this.controlEpoch) {
         this.currentStrategy = null;
@@ -678,7 +706,8 @@ class EnergyOptimizerDevice extends RCTDevice {
    */
   async applyBatteryMode(batteryDevice, decision, epoch = this.controlEpoch) {
     const plan = this.currentStrategy;
-    const current = () => !this.controlStopped && !this.deleted && epoch === this.controlEpoch
+    const current = () => !this.ownerRelease && !this.controlStopped && !this.deleted && epoch === this.controlEpoch
+      && (!decision.slot?.charge || (this.delivery === decision.slot && Date.now() < decision.slot.deadline))
       && Boolean(plan) && plan === this.currentStrategy && !plan.invalid
       && (decision.mode === 'NORMAL' || Date.now() < decision.socExpires);
     if (!current()) return false;
@@ -693,7 +722,13 @@ class EnergyOptimizerDevice extends RCTDevice {
       this.controlledId = id;
     }
     this.controlledBattery = batteryDevice;
-    const control = { owner: this.getData().id, current, override: decision.mode !== 'NORMAL' };
+    const control = {
+      owner: this.getData().id,
+      current,
+      override: decision.mode !== 'NORMAL',
+      watts: decision.watts,
+      onVerified: decision.slot?.charge ? decision.slot.verified : undefined,
+    };
     const applied = await batteryModeService.applyBatteryMode(this, batteryDevice, decision, control);
     if (applied && current() && this.releasePending) {
       await this.unsetWarning();
