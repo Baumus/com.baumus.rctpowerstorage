@@ -59,10 +59,10 @@ test('reserve limited inventory for 40 ct instead of 28 ct before replacement', 
   expect(result.economics.optimizedCost).toBeCloseTo(0.28 + 0.0784 * 0.40 + 0.15, 6);
 });
 
-test('no legacy margin on new charge and no separate credit for exporting surplus', function() {
+test('no legacy margin; export surplus instead of displacing cheap imports', function() {
   const grid = plan([0.20, 0.218], [0, 4000], 0.30, [], 0.06);
   expect(grid.economics.optimizedCost).toBeCloseTo(0.20 + 0.0784 * 0.218, 6);
   const solar = plan([0.20, 0.05], [0, 4000], 0.30, [4000, 0]);
-  expect(solar.economics.baselineCost).toBeCloseTo(0.05, 6);
-  expect(solar.economics.optimizedCost).toBeCloseTo(0.0784 * 0.05, 6);
+  expect(solar.economics.baselineCost).toBeCloseTo(-0.02, 6);
+  expect(solar.economics.optimizedCost).toBeCloseTo(-0.02, 6);
 });

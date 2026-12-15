@@ -278,7 +278,11 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     efficiencyLoss,
     minEnergyKWh,
     forecastOptions,
+    solarTariffEurPerKWh = SOLAR_FEED_IN_TARIFF_EUR_PER_KWH,
   } = params;
+
+  if (!Number.isFinite(solarTariffEurPerKWh)
+    || solarTariffEurPerKWh < 0 || solarTariffEurPerKWh > 1) return null;
 
   // Validate inputs
   if (!indexedData || !indexedData.length) {
@@ -354,16 +358,20 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
   const { constraints } = model;
   const { variables } = model;
 
-  // Forecast import bill without the battery (no export credit).
+  // No battery: import shortfalls and export all surplus.
   const fractions = indexedData.map(({ startsAt }) => {
     const start = Date.parse(startsAt);
     return Number.isFinite(planningTime) && Number.isFinite(start)
       ? Math.max(0, Math.min(1, 1 - (planningTime - start) / (intervalHours * 3600000))) : 1;
   });
-  const baselineCost = importDemandKWhPerInterval.reduce(
+  const baselineImportCostEur = importDemandKWhPerInterval.reduce(
     (sum, d, i) => sum + d * fractions[i] * indexedData[i].total,
     0,
   );
+
+  const surplusKWh = solarSurplusKWhPerInterval.reduce((sum, pv, i) => sum + pv * fractions[i], 0);
+  const baselineExportRevenueEur = surplusKWh * solarTariffEurPerKWh;
+  const baselineCost = baselineImportCostEur - baselineExportRevenueEur;
 
   // 3) Variables and constraints
   for (let t = 0; t < num; t += 1) {
@@ -383,7 +391,8 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     // Only grid charging increases import. Both discharge sources avoid
     // the same slot price; historical inventory costs belong to reporting.
     variables[cVar] = { totalCost: price };
-    variables[scVar] = { totalCost: 0 };
+    // Each AC kWh diverted to storage forgoes one export credit.
+    variables[scVar] = { totalCost: solarTariffEurPerKWh };
     variables[d0Var] = { totalCost: -price };
     variables[d1Var] = { totalCost: -price };
     variables[sVar] = {
@@ -396,8 +405,11 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     // Charge power: 0 <= c_t + sc_t <= energyPerInterval
     const cCapName = `cCap_${t}`;
     constraints[cCapName] = { max: energyPerInterval * remaining };
-    if (Number.isFinite(gridLimitW) || start < gridBlockedUntil) {
-      const limit = start < gridBlockedUntil ? 0 : Math.max(0, Math.min(6000, gridLimitW));
+    // CHARGE budgets only grid energy. Don't schedule mixed-source
+    // overrides or import while exporting, even at negative prices.
+    const blockGrid = solarSurplus > 0 || start < gridBlockedUntil;
+    if (Number.isFinite(gridLimitW) || blockGrid) {
+      const limit = blockGrid ? 0 : Math.max(0, Math.min(6000, gridLimitW));
       constraints[`gridCap_${t}`] = { max: (limit * intervalHours * remaining) / 1000 };
       variables[cVar][`gridCap_${t}`] = 1;
     }
@@ -611,13 +623,13 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
 
       if (solarCharge > 0) {
         // Legacy ledger valuation for display, not part of the import bill.
-        const solarCostEur = solarCharge * SOLAR_FEED_IN_TARIFF_EUR_PER_KWH;
+        const solarCostEur = solarCharge * solarTariffEurPerKWh;
         totalSolarChargeCostEur += solarCostEur;
         plannedChargeParts.push({
           source: 'solar',
           symbol: '☀️',
           energyKWh: solarCharge,
-          priceEurPerKWh: SOLAR_FEED_IN_TARIFF_EUR_PER_KWH,
+          priceEurPerKWh: solarTariffEurPerKWh,
           costEur: solarCostEur,
         });
         chargeDisplayEntries.push({
@@ -625,7 +637,7 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
           plannedEnergySource: 'solar',
           plannedSymbol: '☀️',
           plannedEnergyKWh: solarCharge,
-          plannedPriceEurPerKWh: SOLAR_FEED_IN_TARIFF_EUR_PER_KWH,
+          plannedPriceEurPerKWh: solarTariffEurPerKWh,
           plannedCostEur: solarCostEur,
         });
       }
@@ -656,8 +668,12 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
   // The solver omits zero-valued variables. Inventory drawdown is not savings.
   const terminalEnergyKWh = plan.stored;
   const equalInventory = Math.abs(terminalEnergyKWh - currentEnergyKWh) <= 1e-6;
-  const importReductionEur = baselineCost - optimizedTotalCost;
-  const equalInventorySavings = equalInventory ? importReductionEur : null;
+  const exportEnergyKWh = Math.max(0, surplusKWh - totalSolarChargeKWh);
+  const exportRevenueEur = exportEnergyKWh * solarTariffEurPerKWh;
+  const importCostEur = optimizedTotalCost + exportRevenueEur;
+  const importReductionEur = baselineImportCostEur - importCostEur;
+  const netReductionEur = baselineCost - optimizedTotalCost;
+  const equalInventorySavings = equalInventory ? netReductionEur : null;
   const savings = Math.max(0, equalInventorySavings ?? 0);
 
   const totalChargeCostEur = totalGridChargeCostEur + totalSolarChargeCostEur;
@@ -670,11 +686,11 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     solarEnergyKWh: totalSolarChargeKWh,
     gridCostEur: totalGridChargeCostEur,
     solarCostEur: totalSolarChargeCostEur,
-    solarTariffEurPerKWh: SOLAR_FEED_IN_TARIFF_EUR_PER_KWH,
+    solarTariffEurPerKWh,
   };
 
   if (logger) {
-    logger.log(`LP: baseline cost = €${baselineCost.toFixed(2)}, optimized = €${optimizedTotalCost.toFixed(2)}, savings = €${savings.toFixed(2)}`);
+    logger.log(`LP: baseline net cost = €${baselineCost.toFixed(2)}, optimized = €${optimizedTotalCost.toFixed(2)}, savings = €${savings.toFixed(2)}`);
     logger.log(`LP: totalCharge = ${totalChargeKWh.toFixed(2)} kWh, totalDischarge = ${totalDischargeKWh.toFixed(2)} kWh`);
     logger.log('======================\n');
   }
@@ -689,6 +705,13 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     totalSolarChargeKWh,
     plannedCharging,
     economics: {
+      baselineImportCostEur,
+      baselineExportRevenueEur,
+      importCostEur,
+      exportEnergyKWh,
+      exportRevenueEur,
+      foregoneExportRevenueEur: totalSolarChargeCostEur,
+      netReductionEur,
       baselineCost,
       optimizedCost: optimizedTotalCost,
       initialEnergyKWh: currentEnergyKWh,

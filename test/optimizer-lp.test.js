@@ -381,7 +381,7 @@ describe('LP Optimizer Logic', () => {
       optimizeStrategyWithLp(indexedData, params, mockHistory, { lpSolver: mockLpSolver });
 
       const model = mockLpSolver.Solve.mock.calls[0][0];
-      expect([model.variables.d0_0.totalCost, model.variables.d1_0.totalCost, model.variables.sc_0.totalCost]).toEqual([-0.20, -0.20, 0]);
+      expect([model.variables.d0_0.totalCost, model.variables.d1_0.totalCost, model.variables.sc_0.totalCost]).toEqual([-0.20, -0.20, 0.07]);
     });
 
     test('adds solar surplus constraint (scCap_*) using PV surplus (PV > house load) as available charging energy', () => {

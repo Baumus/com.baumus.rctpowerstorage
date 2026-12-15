@@ -97,6 +97,8 @@ describe('optimizer settings commit', function() {
 
   for (const patch of [
     { min_soc_threshold: 0 },
+    { solar_feed_in_cent_per_kwh: 0 },
+    { solar_feed_in_cent_per_kwh: 12 },
     { grid_device_id: 'meter' },
     { solar_device_id: 'pv' },
     { battery_device_id: 'new' },
@@ -118,6 +120,7 @@ describe('optimizer settings commit', function() {
       const session = host.priceSession;
       await change(patch);
       expect(host.priceSession).toBe(session);
+      expect(host.solarTariffEurPerKWh).toBe((patch.solar_feed_in_cent_per_kwh ?? 7) / 100);
       if (patch.target_soc) {
         expect(host).toMatchObject({
           normalizedTargetSoc: 0.9,
@@ -151,6 +154,8 @@ describe('optimizer settings commit', function() {
 
   for (const patch of [
     { battery_device_id: ' ' }, { min_soc_threshold: 95 }, { charge_power_kw: NaN },
+    { solar_feed_in_cent_per_kwh: -1 }, { solar_feed_in_cent_per_kwh: 101 },
+    { solar_feed_in_cent_per_kwh: '7' }, { solar_feed_in_cent_per_kwh: NaN },
     { battery_efficiency_loss: -1 }, { forecast_days: 1.5 }, { tibber_token: '' },
   ]) {
     test(`rejects invalid snapshots atomically ${JSON.stringify(patch)}`, async function() {

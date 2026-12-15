@@ -270,6 +270,24 @@
       },
       "children": [
         {
+          "id": "solar_feed_in_cent_per_kwh",
+          "type": "number",
+          "label": {
+            "en": "Fixed PV feed-in tariff",
+            "de": "Feste PV-Einspeisevergütung",
+            "nl": "Vaste terugleververgoeding"
+          },
+          "hint": {
+            "en": "Revenue per exported kWh in euro cents. Set to 0 for no compensation.",
+            "de": "Erlös je eingespeister kWh in Eurocent. Ohne Vergütung 0 einstellen."
+          },
+          "value": 7,
+          "min": 0,
+          "max": 100,
+          "step": 0.01,
+          "units": "ct/kWh"
+        },
+        {
           "id": "battery_efficiency_loss",
           "type": "number",
           "label": {

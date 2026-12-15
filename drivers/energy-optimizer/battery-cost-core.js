@@ -29,6 +29,7 @@ function calculateBatteryEnergyCost(chargeLog, options = {}) {
   let netSolarKWh = 0;
   let netGridKWh = 0;
   let totalEnergyCost = 0;
+  let solarCost = 0;
   let unknownCost = false;
 
   for (const entry of chargeLog) {
@@ -39,6 +40,7 @@ function calculateBatteryEnergyCost(chargeLog, options = {}) {
       const solarPrice = Number.isFinite(entry.solarPrice) ? entry.solarPrice : SOLAR_FEED_IN_TARIFF_EUR_PER_KWH;
 
       netSolarKWh += solarKWh;
+      solarCost += solarKWh * solarPrice;
       netGridKWh += gridKWh;
       if (gridKWh > 0 && !Number.isFinite(entry.gridPrice)) unknownCost = true;
       if (!unknownCost) totalEnergyCost += (gridKWh ? gridKWh * entry.gridPrice : 0) + solarKWh * solarPrice;
@@ -62,6 +64,7 @@ function calculateBatteryEnergyCost(chargeLog, options = {}) {
         // Also subtract cost proportionally
         const remainingRatio = Math.max(0, 1 - dischargedKWh / totalBeforeDischarge);
         totalEnergyCost *= remainingRatio;
+        solarCost *= remainingRatio;
         if (remainingRatio === 0) unknownCost = false;
       }
     }
@@ -83,7 +86,7 @@ function calculateBatteryEnergyCost(chargeLog, options = {}) {
   if (unknownCost) return null;
 
   // Calculate weighted average price
-  const solarOnlyAvgPrice = netSolarKWh > 0 ? SOLAR_FEED_IN_TARIFF_EUR_PER_KWH : 0;
+  const solarOnlyAvgPrice = netSolarKWh > 0 ? solarCost / netSolarKWh : 0;
   const avgPrice = netGridKWh > 0
     ? (totalEnergyCost - (netSolarKWh * solarOnlyAvgPrice)) / netGridKWh
     : 0;

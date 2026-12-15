@@ -182,6 +182,7 @@ function getStrategyInputHash(host) {
     targetSoc,
     chargePower,
     effLoss,
+    host.solarTariffEurPerKWh,
     batteryCapacity,
     minSocThreshold,
     priceSignature,
@@ -328,6 +329,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
       gridBlockedUntil: host.getStoreValue?.('grid_attempt_until'),
       intervalHours: INTERVAL_HOURS,
       efficiencyLoss: BATTERY_EFFICIENCY_LOSS,
+      solarTariffEurPerKWh: host.solarTariffEurPerKWh,
       minEnergyKWh,
       forecastOptions: {
         enableSunriseBias: true,

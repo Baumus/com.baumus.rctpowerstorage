@@ -1667,6 +1667,27 @@
                 `;
             }
             
+            const economics = strategy?.economics;
+            if (Number.isFinite(economics?.importCostEur) && Number.isFinite(economics.exportRevenueEur)
+                && Number.isFinite(economics.optimizedCost)) {
+                html += `
+                    <div class="planner-section">
+                        <div class="status-item">
+                            <span class="status-label">${t('settings_page.timeline.import_forecast', 'Tibber-Bezug (Plan)')}</span>
+                            <span class="status-value">€${economics.importCostEur.toFixed(2)}</span>
+                        </div>
+                        <div class="status-item">
+                            <span class="status-label">${t('settings_page.timeline.export_forecast', 'PV-Einspeiseerlös (Plan)')}</span>
+                            <span class="status-value">€${economics.exportRevenueEur.toFixed(2)}</span>
+                        </div>
+                        <div class="status-item">
+                            <span class="status-label">${t('settings_page.timeline.net_forecast', 'Nettokosten (Plan)')}</span>
+                            <span class="status-value">€${economics.optimizedCost.toFixed(2)}</span>
+                        </div>
+                    </div>
+                `;
+            }
+
             // Expensive intervals (discharge)
             if (dischargeIntervals.length > 0) {
                 html += `
