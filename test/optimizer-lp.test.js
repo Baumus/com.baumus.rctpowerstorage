@@ -299,10 +299,13 @@ describe('LP Optimizer Logic', () => {
       expect(result.chargeDisplayEntries[0].plannedSymbol).toBe('☀️');
       expect(result.chargeDisplayEntries[0].plannedPriceEurPerKWh).toBeCloseTo(0.07, 6);
       expect(result.chargeDisplayEntries[1].plannedSymbol).toBe('⚡');
-      expect(result.plannedCharging.solarEnergyKWh).toBeCloseTo(0.6, 6);
+      // The relaxed mock omits 0.15 kWh that the inverter must absorb.
+      expect(result.plannedCharging.solarEnergyKWh).toBeCloseTo(0.75, 6);
+      expect(result.economics.exportRevenueEur).toBe(0);
       expect(result.plannedCharging.gridEnergyKWh).toBeCloseTo(0.4, 6);
-      expect(result.plannedCharging.totalCostEur).toBeCloseTo((0.6 * 0.07) + (0.4 * 0.18), 6);
-      expect(result.plannedCharging.avgPriceEurPerKWh).toBeCloseTo((((0.6 * 0.07) + (0.4 * 0.18)) / 1.0), 6);
+      const cost = (0.75 * 0.07) + (0.4 * 0.18);
+      expect(result.plannedCharging.totalCostEur).toBeCloseTo(cost, 6);
+      expect(result.plannedCharging.avgPriceEurPerKWh).toBeCloseTo(cost / 1.15, 6);
     });
 
     test('returns null when battery at target and empty', () => {
@@ -381,7 +384,7 @@ describe('LP Optimizer Logic', () => {
       optimizeStrategyWithLp(indexedData, params, mockHistory, { lpSolver: mockLpSolver });
 
       const model = mockLpSolver.Solve.mock.calls[0][0];
-      expect([model.variables.d0_0.totalCost, model.variables.d1_0.totalCost, model.variables.sc_0.totalCost]).toEqual([-0.20, -0.20, 0]);
+      expect([model.variables.d0_0.totalCost, model.variables.d1_0.totalCost, model.variables.sc_0.totalCost]).toEqual([-0.20, -0.20, 0.07]);
     });
 
     test('adds solar surplus constraint (scCap_*) using PV surplus (PV > house load) as available charging energy', () => {

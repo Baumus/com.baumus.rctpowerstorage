@@ -10,6 +10,11 @@ A Homey app for monitoring the RCT Power Storage DC. RCT Power is a registered t
 - **Flow card support** for automation based on energy data
 - **Grid charging management** (optional, use at your own risk)
 
+The optional Energy Optimizer plans **Tibber imports minus PV export revenue**.
+Set the fixed feed-in tariff in the optimizer’s advanced settings (ct/kWh,
+default 7, zero allowed). Only surplus left after modeled automatic
+battery charging earns export revenue. See [economics and control limits](docs/import-cost.md).
+
 ## Devices
 
 ### RCT Power Storage DC (Battery)

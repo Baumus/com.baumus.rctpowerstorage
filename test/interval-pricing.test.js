@@ -44,6 +44,22 @@ describe('interval pricing', function() {
     jest.useRealTimers();
   });
 
+  test('PV meter deltas use the opening tariff across changes', async function() {
+    const host = makeHost(start, [0.2, 0.2, 0.2]);
+    let solar = 0;
+    host.getSetting = (key) => (['battery_device_id', 'solar_device_id'].includes(key) ? key : '');
+    host.getDeviceById = () => ({ hasCapability: () => true, getCapabilityValue: () => solar });
+    host.solarTariffEurPerKWh = 0;
+    await host.read(0, 0, 0);
+    solar = 1;
+    host.solarTariffEurPerKWh = 0.12;
+    await host.read(15, 1, 0);
+    solar = 2;
+    await host.read(30, 2, 0);
+    expect(host.batteryChargeLog.map((entry) => entry.solarPrice)).toEqual([0, 0.12]);
+    expect(calculateBatteryEnergyCost(host.batteryChargeLog).totalCost).toBeCloseTo(0.12);
+  });
+
   test('18:00–18:15 charge costs €0.18 and feeds the next discharge', async function() {
     const host = makeHost();
     await host.read(15, 1.5, 0);

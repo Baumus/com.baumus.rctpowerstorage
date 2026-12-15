@@ -9,7 +9,7 @@ const { SOLAR_FEED_IN_TARIFF_EUR_PER_KWH } = require('../constants');
 
 function getPlannedUnknownAvgPrice(host) {
   const avgPlannedPrice = host.currentStrategy?.plannedCharging?.avgPriceEurPerKWh;
-  if (Number.isFinite(avgPlannedPrice) && avgPlannedPrice >= 0) {
+  if (Number.isFinite(avgPlannedPrice)) {
     return avgPlannedPrice;
   }
 
@@ -44,7 +44,7 @@ function getPlannedUnknownAvgPrice(host) {
         : plannedGridEnergyKWh + plannedSolarEnergyKWh;
       const plannedCostEur =
         (plannedGridEnergyKWh * (Number.isFinite(interval.total) ? interval.total : 0)) +
-        (plannedSolarEnergyKWh * SOLAR_FEED_IN_TARIFF_EUR_PER_KWH);
+        (plannedSolarEnergyKWh * (host.solarTariffEurPerKWh ?? SOLAR_FEED_IN_TARIFF_EUR_PER_KWH));
 
       return {
         energyKWh: acc.energyKWh + plannedEnergyKWh,

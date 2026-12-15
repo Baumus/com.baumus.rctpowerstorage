@@ -1,6 +1,6 @@
 'use strict';
 
-const { DEFAULT_TARGET_SOC } = require('./constants');
+const { DEFAULT_TARGET_SOC, SOLAR_FEED_IN_TARIFF_EUR_PER_KWH } = require('./constants');
 
 /**
  * Strategy execution logic - pure functions for battery mode decisions
@@ -69,6 +69,7 @@ function getFutureCheapGridChargeReservation(strategy, currentStartMs) {
     return { energyKWh: 0, cheapestPrice: null };
   }
 
+  const tariff = strategy.plannedCharging?.solarTariffEurPerKWh ?? SOLAR_FEED_IN_TARIFF_EUR_PER_KWH;
   return strategy.chargeIntervals.reduce((result, interval) => {
     if (!interval || typeof interval !== 'object' || !interval.startsAt) return result;
 
@@ -77,7 +78,7 @@ function getFutureCheapGridChargeReservation(strategy, currentStartMs) {
 
     const plannedGridEnergyKWh = getPlannedGridEnergyKWh(interval);
     const intervalPrice = Number.isFinite(interval.total) ? interval.total : null;
-    if (!(plannedGridEnergyKWh > 0) || !(intervalPrice < 0)) return result;
+    if (!(plannedGridEnergyKWh > 0) || intervalPrice === null || intervalPrice >= tariff) return result;
 
     return {
       energyKWh: result.energyKWh + plannedGridEnergyKWh,
@@ -337,7 +338,7 @@ function decideBatteryMode(params) {
       return {
         mode: BATTERY_MODE.CONSTANT,
         intervalIndex: currentIntervalIndex,
-        reason: `PV active: reserving ${futureCheapGridReservation.energyKWh.toFixed(2)} kWh for negative import prices (min ${futureCheapGridReservation.cheapestPrice?.toFixed(4)} €/kWh)`,
+        reason: `PV active: reserving ${futureCheapGridReservation.energyKWh.toFixed(2)} kWh for grid below feed-in tariff (min ${futureCheapGridReservation.cheapestPrice?.toFixed(4)} €/kWh)`,
       };
     }
 

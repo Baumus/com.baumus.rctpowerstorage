@@ -281,7 +281,7 @@ describe('strategy-execution-core', () => {
         expect(result.mode).toBe(BATTERY_MODE.CONSTANT);
         expect(result.reason).toContain('reserving');
         expect(result.reason).toContain('-0.0600');
-        expect(result.reason).toContain('negative import prices');
+        expect(result.reason).toContain('below feed-in tariff');
       });
 
       it('should not reserve headroom when PV is actively exporting now', () => {
@@ -314,32 +314,34 @@ describe('strategy-execution-core', () => {
         expect(result.reason).toContain('exporting');
       });
 
-      it('should keep normal solar behavior when future grid charge is positive but below the legacy tariff', function() {
-        const priceCache = createPriceCache();
-        priceCache[52].total = 0.05;
-        const strategy = {
-          chargeIntervals: [
-            { startsAt: priceCache[52].startsAt, total: 0.05, plannedGridEnergyKWh: 1.2 },
-          ],
-          dischargeIntervals: [],
-          batteryStatus: {
-            availableCapacityToTarget: 0.2,
-          },
-        };
-        const now = new Date('2024-01-15T12:00:00.000Z');
+      it('reserves for 5 ct grid only below the feed-in tariff', function() {
+        for (const tariff of [0, 0.05, 0.07, 0.12]) {
+          const priceCache = createPriceCache();
+          priceCache[52].total = 0.05;
+          const strategy = {
+            plannedCharging: { solarTariffEurPerKWh: tariff },
+            chargeIntervals: [
+              { startsAt: priceCache[52].startsAt, total: 0.05, plannedGridEnergyKWh: 1.2 },
+            ],
+            dischargeIntervals: [],
+            batteryStatus: {
+              availableCapacityToTarget: 0.2,
+            },
+          };
+          const now = new Date('2024-01-15T12:00:00.000Z');
 
-        const result = decideBatteryMode({
-          now,
-          priceCache,
-          strategy,
-          solarProductionW: 800,
-          gridPower: 0,
-          thresholds: { solarThreshold: -300, consumptionThreshold: 300 },
-          lastMode: BATTERY_MODE.NORMAL,
-        });
+          const result = decideBatteryMode({
+            now,
+            priceCache,
+            strategy,
+            solarProductionW: 800,
+            gridPower: 0,
+            thresholds: { solarThreshold: -300, consumptionThreshold: 300 },
+            lastMode: BATTERY_MODE.NORMAL,
+          });
 
-        expect(result.mode).toBe(BATTERY_MODE.NORMAL);
-        expect(result.reason).not.toContain('reserving');
+          expect(result.mode).toBe(tariff > 0.05 ? BATTERY_MODE.CONSTANT : BATTERY_MODE.NORMAL);
+        }
       });
 
       it('should keep normal solar behavior when headroom is already sufficient', () => {

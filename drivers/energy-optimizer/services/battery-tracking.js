@@ -106,6 +106,7 @@ async function trackBatteryCharging(host, batteryPower) {
     }
 
     const reading = {
+      solarPrice: host.solarTariffEurPerKWh,
       solar: solarMeterNow,
       grid: gridImportedNow,
       gridImported: gridImportedNow,
@@ -163,6 +164,7 @@ async function trackBatteryCharging(host, batteryPower) {
         host.batteryChargeLog.push(createChargeEntry({
           chargedKWh: batteryChargedKWh * fraction,
           solarKWh: solarAvailableKWh * fraction,
+          solarPrice: lastReading.solarPrice,
           gridPrice,
           soc: currentSoc,
           timestamp,

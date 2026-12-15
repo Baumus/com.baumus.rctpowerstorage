@@ -131,7 +131,7 @@ function getBatterySummary(strategy) {
     freeCapacityToTargetKWh,
     aboveTargetDeltaPercent: Math.round(aboveTargetDeltaPercent * 10) / 10,
     aboveTargetBufferKWh: Math.round(aboveTargetBufferKWh * 100) / 100,
-    avgEnergyPriceEurPerKWh: batteryStatus.energyCost?.avgPrice || null,
+    avgEnergyPriceEurPerKWh: batteryStatus.energyCost?.avgPrice ?? null,
     energyPriceIsEstimated: !!batteryStatus.energyCost?.isEstimated,
   };
 }
@@ -158,7 +158,7 @@ function getChargePlanSummary(strategy, nextChargeInterval) {
       : 'Netzladung wurde fuer guenstige Preisfenster eingeplant.',
     windowCount: chargeIntervals.length,
     totalEnergyKWh: plannedCharging.totalEnergyKWh || 0,
-    avgPriceEurPerKWh: plannedCharging.avgPriceEurPerKWh || null,
+    avgPriceEurPerKWh: plannedCharging.avgPriceEurPerKWh ?? null,
     nextStart: nextChargeInterval?.startsAt || null,
   };
 }

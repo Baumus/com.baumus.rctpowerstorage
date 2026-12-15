@@ -15,6 +15,7 @@ const {
   DEFAULT_TARGET_SOC,
   DEFAULT_MIN_SOC_THRESHOLD,
   DEFAULT_EFFICIENCY_LOSS_PERCENT,
+  SOLAR_FEED_IN_TARIFF_EUR_PER_KWH,
   DEFAULT_EXPENSIVE_PRICE_FACTOR,
   DEFAULT_FORECAST_DAYS,
 } = require('./constants');
@@ -44,6 +45,7 @@ const optimizerRanges = {
   min_soc_threshold: [0, 20],
   charge_power_kw: [1, 10],
   battery_efficiency_loss: [0, 25],
+  solar_feed_in_cent_per_kwh: [0, 100],
   expensive_price_factor: [1, 1.5],
   forecast_days: [1, 14],
   daily_fetch_hour: [0, 23],
@@ -214,6 +216,8 @@ class EnergyOptimizerDevice extends RCTDevice {
     const chargePowerKW = Number(read('charge_power_kw', DEFAULT_CHARGE_POWER_KW));
     this.normalizedChargePowerKW = chargePowerKW > 0 ? chargePowerKW : DEFAULT_CHARGE_POWER_KW;
 
+    const tariff = read('solar_feed_in_cent_per_kwh', null);
+    this.solarTariffEurPerKWh = Number.isFinite(tariff) && tariff >= 0 && tariff <= 100 ? tariff / 100 : SOLAR_FEED_IN_TARIFF_EUR_PER_KWH;
     const efficiencyLoss = Number(read('battery_efficiency_loss', DEFAULT_EFFICIENCY_LOSS_PERCENT));
     this.normalizedEfficiencyLoss = Math.min(50, Math.max(0, efficiencyLoss)) / 100;
 
