@@ -17,7 +17,7 @@ A Homey app for monitoring the RCT Power Storage DC. RCT Power is a registered t
 Monitors your RCT battery system with the following capabilities:
 
 **Standard Capabilities (Homey Energy compliant):**
-- **Battery Power** (`measure_power`) - Real-time power flow (positive = discharging, negative = charging)
+- **Battery Power** (`measure_power`) - Real-time power in watts: positive = charging, negative = discharging, following [Homey Energy’s home battery convention](https://apps.developer.homey.app/the-basics/devices/energy#home-batteries).
 - **Battery State of Charge** (`measure_battery`) - Current battery level in percentage
 - **Charged Energy** (`meter_power.charged`) - Cumulative energy charged into the battery (kWh)
 - **Discharged Energy** (`meter_power.discharged`) - Cumulative energy discharged from the battery (kWh)
@@ -27,7 +27,7 @@ Monitors your RCT battery system with the following capabilities:
 - **SOC Strategy** (`soc_strategy`) - Current state-of-charge management strategy
 
 **Legacy Capabilities (deprecated - use dedicated devices instead):**
-- **Battery Power (Legacy)** (`battery_power`) - Battery power in RCT convention
+- **Battery Power (Legacy)** (`battery_power`) - Preserves the raw RCT sign. The driver assumes negative = charging and positive = discharging, so it reverses the sign for `measure_power`. This mapping is tested offline; the raw sign convention has not been verified on hardware.
 - **Solar Power (Legacy)** (`solar_power`) - Use Solar Panel device instead
 - **Grid Power (Legacy)** (`total_grid_power`) - Use Grid Meter device instead
 - **Household Load (Legacy)** (`load_household`) - Use Grid Meter device instead
