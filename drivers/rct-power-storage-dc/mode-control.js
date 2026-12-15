@@ -1,6 +1,6 @@
 'use strict';
 
-const { Command, Identifier, SOCStrategy } = require('../../lib/rctjavalib/datagram');
+const { Identifier, SOCStrategy } = require('../../lib/rctjavalib/datagram');
 
 const KEY = 'optimizer_override';
 const registers = [
@@ -55,36 +55,26 @@ async function warn(device, error) {
   throw error;
 }
 
-// Pin 9d61233: send() consumes bytes() synchronously just before socket.write,
-// after any reconnect. Keep queue, status queries and socket on the real pool
-// entry. Only this write's receiver sees the guarded builder, never other jobs.
-async function writeOverride(conn, register, value, current) {
-  const request = Object.create(conn);
-  const cancelled = new Error('Override no longer current');
-  let guarded = false;
-  request.query = (...args) => conn.query(...args);
-  request._enqueueRequest = (job) => conn._enqueueRequest(job);
-  request.send = (builder) => conn.send(builder);
-  request.builder = {
-    build(frame) {
-      // Verification reads and the library's protective INTERNAL are unconditional.
-      guarded = frame.cmd === Command.WRITE
-        && !(frame.id === registers[0].id && frame.data[0] === SOCStrategy.INTERNAL);
-      conn.builder.build(frame);
-    },
-    bytes() {
-      const bytes = conn.builder.bytes();
-      if (guarded && !current()) throw cancelled;
-      return bytes;
-    },
-  };
-  try {
-    await request.write(register, value);
-    return true;
-  } catch (error) {
-    if (error === cancelled) return false;
-    throw error;
+// writeMode polls signal.aborted immediately before dispatch. A scheduled
+// timeout alone can run too late behind queued microtasks.
+async function writeMode(device, values, guard) {
+  if (guard && !await guard.before()) return false;
+  const steps = registers.map((identifier, i) => ({ identifier, value: values[i] }));
+  const result = await device.conn.writeMode(steps, { signal: guard?.signal });
+  const { outcome, verified, error } = result;
+  if (outcome === 'verified' && verified === steps.length) {
+    if (guard) guard.confirm(values);
+    return !guard || guard.current();
   }
+  // Only a clean stop before dispatch can confer ownership of a prefix.
+  if (guard && !error && ((outcome === 'cancelled' && verified === 0)
+    || (outcome === 'partial' && verified > 0 && verified < steps.length))) {
+    guard.confirm(values.slice(0, verified));
+    return false;
+  }
+  const failure = error || new Error(`Mode request ${outcome}`);
+  failure.modeResult = { outcome, verified };
+  throw failure;
 }
 
 function apply(device, operation, control) {
@@ -96,7 +86,15 @@ function apply(device, operation, control) {
     }
     const { owner, override } = control;
     let cancelled = false;
-    const current = () => !cancelled && control.current();
+    const current = () => {
+      if (!control.current()) cancelled = true;
+      return !cancelled;
+    };
+    const signal = {
+      get aborted() {
+        return !current();
+      },
+    };
     if (!current()) return false;
     let expected;
     let started = false;
@@ -111,25 +109,19 @@ function apply(device, operation, control) {
       started = true;
       return current();
     };
-    const write = async (register, value) => {
-      if (!current()) return;
+    const confirm = (values) => {
+      wrote = values.length > 0;
       if (override) {
-        if (!await writeOverride(device.conn, register, value, current)) {
-          cancelled = true;
-          return;
-        }
-      } else {
-        await device.conn.write(register, value);
+        values.forEach((value, i) => {
+          expected[i] = i === 0 ? SOCStrategy.toString(value) : Number(value);
+        });
       }
-      wrote = true;
-      if (override) {
-        const index = registers.indexOf(register);
-        if (index === 0) expected[index] = SOCStrategy.toString(value);
-        else expected[index] = Number(value);
-      }
+      if (values.length < registers.length) cancelled = true;
     };
     try {
-      await operation({ before, write, current });
+      await operation({
+        before, confirm, current, signal,
+      });
       if (!started) return false;
       if (!wrote) {
         if (previous) await device.setStoreValue(KEY, previous);
@@ -177,4 +169,4 @@ function release(device, owner, allowWrite) {
   });
 }
 
-module.exports = { apply, release };
+module.exports = { apply, release, writeMode };

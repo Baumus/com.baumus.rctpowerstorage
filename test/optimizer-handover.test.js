@@ -54,6 +54,20 @@ function fixture() {
     battery_capacity: 10,
   };
   const conn = {
+    async writeMode(steps, { signal }) {
+      let verified = 0;
+      for (const { identifier, value } of steps) {
+        if (signal?.aborted) return { outcome: verified ? 'partial' : 'cancelled', verified };
+        try {
+          await this.write(identifier, value);
+        } catch (error) {
+          if (error.code === 'BATTERY_NOT_NORMAL') throw error;
+          return { outcome: 'unknown', verified, error };
+        }
+        verified += 1;
+      }
+      return { outcome: 'verified', verified };
+    },
     cache: { entries: new Map() },
     queryFloat32: jest.fn(async () => 0.5),
     close: jest.fn(),
@@ -234,6 +248,8 @@ describe('Energy Optimizer tile', function() {
       [Identifier.BATTERY_STATUS.id, [0, 0, 0, status]],
     ]);
     const socket = {
+      end() {},
+      destroy() {},
       write(bytes, done) {
         parser.buffer = bytes;
         const { datagram } = parser.parse();
@@ -251,16 +267,19 @@ describe('Energy Optimizer tile', function() {
       conn.conn = socket;
     };
     conn._receive = async ({ expect: { id } }) => {
+      if (delay === 'unknown' && sent.length === 1 && id === strategy.id) await wait();
+      if (['queue', 'blocked'].includes(delay) && id === grid.id) conn.query(Identifier.BATTERY_TOWER_2_SOC);
+      if (id === Identifier.BATTERY_TOWER_2_SOC.id) {
+        if (delay === 'blocked') jest.setSystemTime(Date.now() + 10000);
+        else await wait();
+        return new Datagram(Command.RESPONSE, id, [63, 0, 0, 0]);
+      }
       if (id === Identifier.BATTERY_STATUS.id) {
         if (delay === 'stop') await new Promise((resolve) => setTimeout(resolve, 500));
         if (delay === 'status') await wait();
-        if (delay === 'queue') conn._enqueueRequest(wait);
+        if (delay === 'prefix' && sent.length === 1) await wait();
         if (delay === 'connect') conn.conn = null;
-        if (delay !== 'prefix') delay = null;
-      }
-      if (delay === 'prefix' && sent.length === 1 && id === strategy.id) {
-        conn.cache.entries.delete(Identifier.BATTERY_STATUS.id);
-        delay = 'queue';
+        if (!['prefix', 'unknown'].includes(delay)) delay = null;
       }
       return new Datagram(Command.RESPONSE, id, data.get(id));
     };
@@ -291,8 +310,37 @@ describe('Energy Optimizer tile', function() {
     await checkCancelled('queue');
   });
 
-  test('no expired socket write after reconnect', async function() {
-    await checkCancelled('connect');
+  test('queue crossing expiry before timeout callbacks cannot dispatch', async function() {
+    await checkCancelled('blocked');
+  });
+
+  test('socket change after status fails closed without dispatch', async function() {
+    const { sent, host, battery } = await transport('connect');
+    expect(sent).toEqual([]);
+    expect(host.lastBatteryMode).toBeNull();
+    expect(battery.setWarning).toHaveBeenCalled();
+  });
+
+  test('expiry during verification leaves delivery unknown without automatic reset', async function() {
+    const { sent, host, battery } = await transport('unknown');
+    expect(sent).toEqual([[strategy.id, SOCStrategy.EXTERNAL]]);
+    expect(host.lastBatteryMode).toBeNull();
+    expect(battery.getStoreValue('optimizer_override')).toMatchObject({ uncertain: true });
+    expect(battery.setWarning).toHaveBeenCalled();
+    expect(battery.setCapSOCStrategy).not.toHaveBeenCalled();
+  });
+
+  test('closed pooled connection is replaced before the next request', async function() {
+    const { battery } = fixture();
+    battery.getStoreValue = (key) => ({ address: 'offline', port: 8899 }[key]);
+    battery.conn = Connection.getPooledConnection('offline', 8899, 5000);
+    battery.conn.close();
+    const fresh = Connection.getPooledConnection('offline', 8899, 5000);
+    fresh.connect = jest.fn();
+    await battery.ensureConnection();
+    expect(battery.conn).toBe(fresh);
+    expect(fresh.connect).toHaveBeenCalledTimes(1);
+    fresh.close();
   });
 
   test('OFF during status wait cancels even a fresh socket write', async function() {

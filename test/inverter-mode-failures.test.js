@@ -32,7 +32,25 @@ function fixture(mode, failedStep, error) {
     max_grid_charge_power: 500,
   };
   const conn = {
-    connect: jest.fn(), write: jest.fn(), close: jest.fn(), cache: { entries: new Map() }, query: jest.fn(),
+    async writeMode(steps, { signal }) {
+      let verified = 0;
+      for (const { identifier, value } of steps) {
+        if (signal?.aborted) return { outcome: verified ? 'partial' : 'cancelled', verified };
+        try {
+          await this.write(identifier, value);
+        } catch (error) {
+          if (error.code === 'BATTERY_NOT_NORMAL') throw error;
+          return { outcome: 'unknown', verified, error };
+        }
+        verified += 1;
+      }
+      return { outcome: 'verified', verified };
+    },
+    connect: jest.fn(),
+    write: jest.fn(),
+    close: jest.fn(),
+    cache: { entries: new Map() },
+    query: jest.fn(),
   };
   if (failedStep === 0) conn.connect.mockRejectedValue(error);
   if (failedStep > 0) {
