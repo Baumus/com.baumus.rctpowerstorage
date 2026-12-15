@@ -4,6 +4,9 @@
 
 jest.mock('homey', () => ({ Device: class {} }), { virtual: true });
 
+const core = require('../drivers/energy-optimizer/optimizer-core');
+
+const plan = jest.spyOn(core, 'optimizeStrategyWithLp');
 const Optimizer = require('../drivers/energy-optimizer/device');
 
 function fixture(enabled = true) {
@@ -56,6 +59,22 @@ function fixture(enabled = true) {
     oldSettings: settings, newSettings: { ...settings, ...patch }, changedKeys: Object.keys(patch),
   });
   return { host, settings, change };
+}
+
+async function delayedChange(first) {
+  const state = fixture();
+  const { host, change } = state;
+  expect(await host.fetchPricesFromTibber()).toBe(true);
+  const session = host.priceSession;
+  let release;
+  host.releaseOverride.mockImplementationOnce(() => new Promise((resolve) => {
+    release = resolve;
+  }));
+  const pending = change(first);
+  expect(host.controlStopped).toBe(true);
+  return {
+    ...state, session, release, pending,
+  };
 }
 
 describe('optimizer settings commit', function() {
@@ -170,6 +189,73 @@ describe('optimizer settings commit', function() {
     expect(host.calculateOptimalStrategy).toHaveBeenCalledTimes(1);
     expect(host.calculateOptimalStrategy).toHaveBeenCalledWith(expect.objectContaining({ measuredCapacity: 16 }));
   });
+
+  for (const tariffFirst of [false, true]) {
+    test(`overlap: tariff first = ${tariffFirst}, recover once then plan at committed power`, async function() {
+      const tariff = { tibber_token: 'replacement' };
+      const params = { target_soc: 91, charge_power_kw: 3 };
+      const [first, second] = tariffFirst ? [tariff, params] : [params, tariff];
+      const {
+        host, settings, change, pending, release,
+      } = await delayedChange(first);
+      plan.mockClear();
+      host.calculateOptimalStrategy = Optimizer.prototype.calculateOptimalStrategy;
+      host.getDeviceById = () => ({ getSetting: () => 5000 });
+      host.calculateBatteryEnergyCost = () => null;
+      await change(second);
+      Object.assign(settings, second);
+      await host.updateDeviceData();
+      expect(host.controlStopped).toBe(true);
+      release();
+      await pending;
+      expect(host.priceSession === null).toBe(true);
+      expect(host.priceCache).toEqual([]);
+      expect(host.refreshPriceSettings).toBe(true);
+      expect(host.releaseOverride).toHaveBeenCalledTimes(1);
+      await host.updateDeviceData();
+      expect(host._fetchWithRetry).toHaveBeenCalledTimes(1);
+      Object.assign(settings, first);
+      await host.updateDeviceData();
+      expect(host._fetchWithRetry.mock.calls[1][1].headers.Authorization).toBe('Bearer replacement');
+      expect(plan).not.toHaveBeenCalled();
+      await host.updateDeviceData();
+      await host.updateDeviceData();
+      expect(host.error).not.toHaveBeenCalled();
+      expect(host._fetchWithRetry).toHaveBeenCalledTimes(2);
+      expect(plan).toHaveBeenCalledTimes(1);
+      expect(plan.mock.calls[0][1]).toMatchObject({ chargePowerKW: 3, targetSoc: 0.91 });
+      expect(host.executeOptimizationStrategy).toHaveBeenCalledTimes(1);
+    });
+  }
+
+  test('rejected overlap leaves the pending target and settled prices intact', async function() {
+    const {
+      host, change, pending, release, session,
+    } = await delayedChange({ target_soc: 91 });
+    await expect(change({ tibber_token: '', charge_power_kw: 2 })).rejects.toThrow();
+    release();
+    await pending;
+    expect(host.priceSession).toBe(session);
+    expect(host.refreshPriceSettings).toBe(false);
+    expect(host.normalizedTargetSoc).toBe(0.91);
+    expect(host.normalizedChargePowerKW).toBe(6);
+    expect(host.releaseOverride).toHaveBeenCalledTimes(1);
+  });
+
+  for (const deleting of [false, true]) {
+    test(`pending settings never resume after ${deleting ? 'deletion' : 'OFF'}`, async function() {
+      const { host, pending, release } = await delayedChange({ target_soc: 91 });
+      host.setStoreValue = jest.fn();
+      if (deleting) await host.onDeleted();
+      else await host.onCapabilityOnoff(false);
+      release();
+      await pending;
+      await host.updateDeviceData();
+      expect(host.controlStopped).toBe(true);
+      expect(host.priceSession).toBeNull();
+      expect(host.calculateOptimalStrategy).not.toHaveBeenCalled();
+    });
+  }
 
   test('disabled stays idle even with cached prices', async function() {
     const { host, change } = fixture(false);

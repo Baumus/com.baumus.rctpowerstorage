@@ -480,6 +480,7 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.startingControl = false;
     this.lastOptimizationSlot = null;
     this.priceSession = null;
+    this.pendingSettings = null;
     this.refreshPriceSettings = false;
     this.priceCache = [];
     this.currentStrategy = null;
@@ -619,8 +620,12 @@ class EnergyOptimizerDevice extends RCTDevice {
       && slotStart(Date.now()) === slot;
 
     try {
-      // Homey commits new settings after onSettings returns. Never fetch
-      // against the old home during the callback.
+      // Do not assume when Homey getters reflect accepted callbacks.
+      if (this.pendingSettings) {
+        const changes = Object.entries(this.pendingSettings.changes);
+        if (changes.some(([key, value]) => this.getSetting(key) !== value)) return;
+        this.pendingSettings = null;
+      }
       if (this.refreshPriceSettings && !this.validateConfiguration().valid) {
         await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.error_config'));
         return;
@@ -1041,16 +1046,18 @@ class EnergyOptimizerDevice extends RCTDevice {
    * onSettings is called when the user updates the device's settings
    */
   async onSettings({ oldSettings, newSettings, changedKeys }) {
-    // SDK v3 commits only after this callback resolves. Never mix proposed
-    // values with old getters while validating or normalizing the snapshot.
-    const settings = { ...(oldSettings || this.getSettings?.()), ...newSettings };
+    // Overlapping callbacks can carry stale values for unchanged keys.
+    const pending = this.pendingSettings;
+    const changes = { ...pending?.changes };
     const priceChange = changedKeys.some((key) => ['tibber_home_id', 'tibber_token', 'daily_fetch_hour'].includes(key));
     const sourceChange = changedKeys.some((key) => ['battery_device_id', 'grid_device_id', 'solar_device_id'].includes(key));
     if (!priceChange && !sourceChange && !changedKeys.some((key) => Object.keys(optimizerRanges).includes(key))) return;
 
     for (const key of changedKeys) {
       if (!(key in newSettings)) throw new Error(`Missing setting: ${key}`);
+      changes[key] = newSettings[key];
     }
+    const settings = { ...(oldSettings || this.getSettings?.()), ...newSettings, ...changes };
     validateSettings(settings, changedKeys);
     this.normalizeNumericSettings(settings);
     if (sourceChange) {
@@ -1060,6 +1067,12 @@ class EnergyOptimizerDevice extends RCTDevice {
       this.lastOptimizationSoC = undefined;
     }
 
+    if (pending && this.controlStopped) {
+      // Join the in-flight release. A tariff change vetoes reuse permanently.
+      pending.changes = changes;
+      if (priceChange) pending.prices = null;
+      return;
+    }
     if (this.controlStopped || !this.getCapabilityValue('onoff')) {
       this.currentStrategy = null;
       this._lastStrategyInputHash = null;
@@ -1068,7 +1081,10 @@ class EnergyOptimizerDevice extends RCTDevice {
 
     // Invalidate outstanding decisions and release the old owner before
     // sampling the new sources. Keep only settled, unaffected price data.
-    const prices = !priceChange && !this._updateDeviceDataRunning && !this.startingControl && this.priceSession;
+    const transition = {
+      changes,
+      prices: !priceChange && !this._updateDeviceDataRunning && !this.startingControl && this.priceSession,
+    };
     const cache = this.priceCache;
     const repairConfig = this.configUnavailable;
     let stopping;
@@ -1079,12 +1095,19 @@ class EnergyOptimizerDevice extends RCTDevice {
       stopping = this.releaseOverride(true);
     }
     this.configUnavailable = repairConfig;
-    const epoch = this.controlEpoch;
-    await stopping;
-    if (epoch !== this.controlEpoch || this.deleted) return;
+    this.pendingSettings = transition;
+    try {
+      await stopping;
+    } catch (error) {
+      if (this.pendingSettings === transition) this.pendingSettings = null;
+      throw error;
+    }
+    // OFF cancels the transition; deletion must never resume control.
+    if (this.pendingSettings !== transition || this.deleted) return;
+    const { prices } = transition;
     if (prices) {
       // Meter accounting uses session identity to join elapsed tariffs.
-      prices.epoch = epoch;
+      prices.epoch = this.controlEpoch;
       this.priceSession = prices;
       this.priceCache = cache;
     }
