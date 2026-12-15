@@ -1,10 +1,13 @@
 'use strict';
 
+const { houseLoadWatts } = require('./house-load');
+
 const { SOLAR_FEED_IN_TARIFF_EUR_PER_KWH } = require('./constants');
 const {
   getDateKeyInTimeZone,
   getMinutesSinceMidnightInTimeZone,
   resolveSunriseEstimate,
+  forecastDaylight,
 } = require('./sunrise-core');
 
 /**
@@ -35,8 +38,37 @@ function averageWattsForInterval(historyByIntervalOfDay, intervalOfDay) {
   if (!Array.isArray(arr) || arr.length === 0) {
     return null;
   }
-  const sum = arr.reduce((s, v) => s + v, 0);
-  return sum / arr.length;
+  const valid = arr.filter(Number.isFinite);
+  return valid.length ? valid.reduce((s, v) => s + v, 0) / valid.length : null;
+}
+
+// Direct callers (including offline replay) supply parallel, slot-aligned arrays.
+// The device instead persists balances from one poll, never zipping legacy stores.
+function measuredLoadWatts(history, slot) {
+  if (history.houseLoadHistory) {
+    return averageWattsForInterval(history.houseLoadHistory, slot);
+  }
+
+  const grid = history.consumptionHistory?.[slot];
+  const pv = history.productionHistory?.[slot];
+  const battery = history.batteryHistory?.[slot];
+  if (!Array.isArray(grid) || !grid.length
+    || [pv, battery].some((arr) => arr != null && (!Array.isArray(arr) || arr.length !== grid.length))) {
+    return null;
+  }
+
+  let sum = 0;
+  let count = 0;
+  grid.forEach((value, i) => {
+    const solar = pv ? pv[i] : 0;
+    const power = battery ? battery[i] : 0;
+    const load = houseLoadWatts(value, solar, power);
+    if (load !== null) {
+      sum += load;
+      count += 1;
+    }
+  });
+  return count ? sum / count : null;
 }
 
 function getSunriseBiasProfile(level = 'medium') {
@@ -82,13 +114,17 @@ function getSunriseFloorWatts(interval, solarHistory, intervalHours, forecastOpt
   if (!dateKey) return 0;
 
   if (!sunriseCache[dateKey]) {
-    sunriseCache[dateKey] = resolveSunriseEstimate({
+    const estimate = resolveSunriseEstimate({
       date,
       timeZone,
       geolocation: forecastOptions.geolocation,
       productionHistory: solarHistory,
       intervalMinutes: forecastOptions.intervalMinutes,
     });
+    sunriseCache[dateKey] = {
+      ...estimate,
+      daylight: forecastDaylight(date, forecastOptions.geolocation, timeZone),
+    };
   }
 
   const sunrise = sunriseCache[dateKey];
@@ -97,7 +133,9 @@ function getSunriseFloorWatts(interval, solarHistory, intervalHours, forecastOpt
   }
 
   const minuteOfDay = getMinutesSinceMidnightInTimeZone(date, timeZone);
-  if (!Number.isFinite(minuteOfDay)) {
+  const { start, end } = sunrise.daylight;
+  if (!Number.isFinite(minuteOfDay) || !Number.isFinite(start) || !Number.isFinite(end)
+    || minuteOfDay < start || minuteOfDay >= end) {
     return 0;
   }
 
@@ -143,14 +181,8 @@ function forecastHouseSignalsPerInterval(intervals, history, intervalHours = 0.2
   }
 
   const safeHistory = (history && typeof history === 'object') ? history : {};
-  const gridNetHistory = (safeHistory.consumptionHistory && typeof safeHistory.consumptionHistory === 'object')
-    ? safeHistory.consumptionHistory
-    : {};
   const solarHistory = (safeHistory.productionHistory && typeof safeHistory.productionHistory === 'object')
     ? safeHistory.productionHistory
-    : {};
-  const batteryHistory = (safeHistory.batteryHistory && typeof safeHistory.batteryHistory === 'object')
-    ? safeHistory.batteryHistory
     : {};
 
   const houseLoadKWh = [];
@@ -172,9 +204,8 @@ function forecastHouseSignalsPerInterval(intervals, history, intervalHours = 0.2
       continue;
     }
 
-    const avgGridW = averageWattsForInterval(gridNetHistory, intervalOfDay);
+    const loadW = measuredLoadWatts(safeHistory, intervalOfDay) ?? 3000;
     const avgSolarW = averageWattsForInterval(solarHistory, intervalOfDay);
-    const avgBatteryW = averageWattsForInterval(batteryHistory, intervalOfDay);
     const sunriseFloorW = getSunriseFloorWatts(
       interval,
       solarHistory,
@@ -192,14 +223,9 @@ function forecastHouseSignalsPerInterval(intervals, history, intervalHours = 0.2
       sunriseCache,
     );
 
-    const gridKW = (typeof avgGridW === 'number' && Number.isFinite(avgGridW)) ? (avgGridW / 1000) : 3.0;
     const historicalSolarW = (typeof avgSolarW === 'number' && Number.isFinite(avgSolarW)) ? Math.max(0, avgSolarW) : 0;
     const pvKW = Math.max(historicalSolarW, sunriseFloorW) / 1000;
-    const batteryKW = (typeof avgBatteryW === 'number' && Number.isFinite(avgBatteryW)) ? (avgBatteryW / 1000) : 0;
-
-    const loadKW = Math.max(0, gridKW + pvKW - batteryKW);
-
-    const loadKWh = loadKW * intervalHours;
+    const loadKWh = (loadW / 1000) * intervalHours;
     const pvKWh = pvKW * intervalHours;
 
     const importKWh = Math.max(0, loadKWh - pvKWh);

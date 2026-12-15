@@ -183,6 +183,7 @@ function getStrategyInputHash(host) {
   const productionHistory = serializeStrategyInput(host.productionHistory || {});
   const consumptionHistory = serializeStrategyInput(host.consumptionHistory || {});
   const batteryHistory = serializeStrategyInput(host.batteryHistory || {});
+  const houseLoadHistory = serializeStrategyInput(host.houseLoadHistory || {});
   const geolocation = getHomeyGeolocationSnapshot(host);
   const geolocationSignature = serializeStrategyInput(geolocation || {});
 
@@ -199,6 +200,7 @@ function getStrategyInputHash(host) {
     productionHistory,
     consumptionHistory,
     batteryHistory,
+    houseLoadHistory,
     geolocationSignature,
   ].join('|');
 }
@@ -358,6 +360,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
       productionHistory: host.productionHistory || {},
       consumptionHistory: host.consumptionHistory || {},
       batteryHistory: host.batteryHistory || {},
+      houseLoadHistory: host.houseLoadHistory || {},
     },
     {
       lpSolver,
