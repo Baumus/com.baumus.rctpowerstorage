@@ -51,12 +51,14 @@ function fixture() {
   };
   const conn = {
     cache: { entries: new Map() },
+    queryFloat32: jest.fn(async () => 0.5),
     close: jest.fn(),
     query: jest.fn(async (reg) => (reg === strategy ? SOCStrategy.toString(values.get(reg)) : Number(values.get(reg)))),
     write: jest.fn(async (reg, value) => values.set(reg, value)),
   };
   const battery = Object.assign(new Battery(), sdk('battery', journal), {
     conn,
+    _controlTowerCount: 1,
     getSetting: (key) => settings[key],
     getCapabilityValue: () => 50,
     setCapSOCStrategy: jest.fn(),
@@ -121,6 +123,115 @@ describe('Energy Optimizer tile', function() {
 
   afterEach(function() {
     return jest.useRealTimers();
+  });
+
+  async function checkLostSoc(mode, writes) {
+    const { boot, conn } = fixture();
+    if (mode === 'CONSTANT') optimizeStrategyWithLp.mockReturnValue({ ...plan(), chargeIntervals: [] });
+    const { toggle, host } = await boot();
+    await toggle(true);
+    jest.advanceTimersByTime(90000);
+    conn.queryFloat32.mockRejectedValueOnce(new Error('offline'));
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual([...writes, ...normal]);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+    expect(optimizeStrategyWithLp).toHaveBeenCalledTimes(1);
+    conn.queryFloat32.mockResolvedValueOnce(NaN);
+    await host.executeOptimizationStrategy();
+    expect(conn.write).toHaveBeenCalledTimes(6);
+    await host.executeOptimizationStrategy();
+    expect(conn.write.mock.calls).toEqual([...writes, ...normal, ...writes]);
+  }
+
+  test('CHARGE releases on lost SoC between planning ticks', async function() {
+    await checkLostSoc('CHARGE', charge);
+  });
+
+  test('CONSTANT releases on lost SoC between planning ticks', async function() {
+    await checkLostSoc('CONSTANT', hold);
+  });
+
+  test('control bypasses cached SoC and requires both towers', async function() {
+    const { battery, conn } = fixture();
+    battery._controlTowerCount = 2;
+    battery._tower1CapacityKWh = 1;
+    battery._tower2CapacityKWh = 3;
+    conn.cache.entries.set(Identifier.BATTERY_TOWER_1_SOC.id, 0.1);
+    conn.cache.entries.set(Identifier.BATTERY_TOWER_2_SOC.id, 0.1);
+    conn.queryFloat32.mockResolvedValueOnce(0.7).mockResolvedValueOnce(0.9);
+    await expect(battery.readControlSoc()).resolves.toBe(85);
+    expect(conn.cache.entries.size).toBe(0);
+    conn.queryFloat32.mockResolvedValueOnce(0.1).mockRejectedValueOnce(new Error('tower unavailable'));
+    await expect(battery.readControlSoc()).rejects.toThrow('tower unavailable');
+  });
+
+  test('configured target crossing releases mid-slot and prevents stale restart', async function() {
+    const { boot, conn, settings } = fixture();
+    settings.target_soc = 73;
+    const { toggle, host } = await boot();
+    conn.queryFloat32.mockResolvedValue(0.72);
+    await toggle(true);
+    jest.advanceTimersByTime(90000);
+    conn.queryFloat32.mockResolvedValue(0.73);
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
+    await host.executeOptimizationStrategy();
+    expect(conn.write).toHaveBeenCalledTimes(6);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+  });
+
+  test('unknown SoC cannot start an override or reset a manual Flow', async function() {
+    const { boot, conn, battery } = fixture();
+    const { toggle, host } = await boot();
+    conn.queryFloat32.mockResolvedValueOnce(null);
+    await toggle(true);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+    expect(conn.write).not.toHaveBeenCalled();
+    await host.executeOptimizationStrategy();
+    await battery.disableBatteryDischarge();
+    conn.queryFloat32.mockResolvedValueOnce(Infinity);
+    await host.executeOptimizationStrategy();
+    expect(conn.write.mock.calls).toEqual([...charge, ...hold]);
+  });
+
+  test('late sample cannot authorize charging', async function() {
+    const { boot, conn } = fixture();
+    const { toggle, host } = await boot();
+    conn.queryFloat32.mockImplementationOnce(async () => {
+      jest.advanceTimersByTime(10001);
+      return 0.1;
+    });
+    await toggle(true);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+    expect(conn.write).not.toHaveBeenCalled();
+  });
+
+  test('SoC expiring during queued control cannot authorize writes', async function() {
+    const { boot, conn } = fixture();
+    const { toggle, host } = await boot();
+    conn.query.mockImplementationOnce(async () => {
+      jest.advanceTimersByTime(10001);
+      return 'Schedule';
+    });
+    await toggle(true);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+    expect(conn.write).not.toHaveBeenCalled();
+  });
+
+  test('failed target handback stays pending until verified', async function() {
+    const { boot, conn } = fixture();
+    const { toggle, host, caps } = await boot();
+    await toggle(true);
+    conn.queryFloat32.mockResolvedValue(0.85);
+    conn.query.mockRejectedValueOnce(new Error('read failed'));
+    await expect(host.executeOptimizationStrategy()).resolves.toBe(false);
+    expect(host.releasePending).toBe(true);
+    expect(caps.optimizer_status).toBe('status.release_pending');
+    expect(host.lastBatteryMode).not.toBe('NORMAL');
+    jest.advanceTimersByTime(90000);
+    await host.updateDeviceData();
+    expect(host.releasePending).toBe(false);
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
   });
 
   test('tile ON reasserts unchanged target after Flow and external changes, OFF releases once', async function() {

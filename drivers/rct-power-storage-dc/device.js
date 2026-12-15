@@ -60,7 +60,9 @@ class MyDevice extends RCTDevice {
     // Error handling for connection errors
     try {
       // Query tower count and per-tower capacity for accurate system totals
-      const towerCount = await this.conn.query(Identifier.BATTERY_SYSTEM_TOWER_COUNT).catch(() => 1);
+      const towerCount = await this.conn.query(Identifier.BATTERY_SYSTEM_TOWER_COUNT).catch(() => null);
+      // The display's single-tower fallback is not evidence for automatic control.
+      this._controlTowerCount = towerCount;
       this._batteryTowerCount = (typeof towerCount === 'number' && towerCount >= 1) ? towerCount : 1;
 
       const bcapacity1 = await this.conn.queryFloat32(Identifier.BATTERY_TOWER_1_CAPACITY_AH);
@@ -313,6 +315,27 @@ class MyDevice extends RCTDevice {
       this.log('Error reporting unavailable device:', statusError);
     }
     throw failure;
+  }
+
+  // Control must not reuse a persisted Homey capability or substitute tower 1 on failure.
+  async readControlSoc() {
+    await this.ensureConnection({ throwOnError: true });
+    const { conn } = this;
+    const read = async (register) => {
+      conn.cache.entries.delete(register.id);
+      const value = await conn.queryFloat32(register);
+      if (!Number.isFinite(value) || value < 0 || value > 1) throw new Error('Invalid tower SoC');
+      return value;
+    };
+    const first = await read(Identifier.BATTERY_TOWER_1_SOC);
+    if (this._controlTowerCount === 1) return Math.round(first * 100);
+    const a = this._tower1CapacityKWh;
+    const b = this._tower2CapacityKWh;
+    if (this._controlTowerCount !== 2 || !(a > 0 && b > 0) || !Number.isFinite(a + b)) {
+      throw new Error('Unknown battery configuration');
+    }
+    const second = await read(Identifier.BATTERY_TOWER_2_SOC);
+    return Math.round(100 * ((first * a + second * b) / (a + b)));
   }
 
   // Set Inverter to disable battery discharge mode

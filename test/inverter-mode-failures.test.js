@@ -49,6 +49,7 @@ function fixture(mode, failedStep, error) {
     homey: { __: (key) => key },
     getData: () => ({ id: 'battery' }),
     getSetting: (key) => settings[key],
+    readControlSoc: async () => 50,
     setCapSOCStrategy: jest.fn(),
     setUnavailable: jest.fn(),
   });

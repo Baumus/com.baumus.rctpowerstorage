@@ -37,7 +37,7 @@ describe('strategy-execution PV kickstart', () => {
       getCapabilityValue: () => solarW,
     };
 
-    const batteryDevice = {};
+    const batteryDevice = { readControlSoc: async () => 50 };
 
     const host = {
       homey: {
