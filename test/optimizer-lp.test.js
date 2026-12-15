@@ -1,3 +1,5 @@
+/* eslint-env jest */
+
 'use strict';
 
 const { optimizeStrategyWithLp, forecastHouseSignalsPerInterval } = require('../drivers/energy-optimizer/optimizer-core');
@@ -377,7 +379,7 @@ describe('LP Optimizer Logic', () => {
       )).toBe(true);
     });
 
-    test('includes battery cost basis in discharge objective coefficient for existing-energy discharge (d0_*)', () => {
+    test('prices both discharge sources at avoided import despite legacy parameters', function() {
       mockLpSolver.Solve.mockReturnValue({ totalCost: 0, feasible: true });
 
       const indexedData = [
@@ -398,9 +400,7 @@ describe('LP Optimizer Logic', () => {
       optimizeStrategyWithLp(indexedData, params, mockHistory, { lpSolver: mockLpSolver });
 
       const model = mockLpSolver.Solve.mock.calls[0][0];
-      // d0 coefficient = -price + minProfit + batteryCost/etaDischarge
-      // etaDischarge = 0.9 => 0.25/0.9 = 0.277777...
-      expect(model.variables.d0_0.totalCost).toBeCloseTo((-0.20) + 0.03 + (0.25 / 0.9), 6);
+      expect([model.variables.d0_0.totalCost, model.variables.d1_0.totalCost, model.variables.sc_0.totalCost]).toEqual([-0.20, -0.20, 0]);
     });
 
     test('adds solar surplus constraint (scCap_*) using PV surplus (PV > house load) as available charging energy', () => {

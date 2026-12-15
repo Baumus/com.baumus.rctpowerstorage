@@ -229,7 +229,7 @@ function frozenTrace(number) {
 
 // Minimize change from the no-storage bill with realized demand and PV.
 // Inventory above reserve starts and ends at zero. Relax the mode restrictions.
-function perfectBound(slots) {
+function perfectBound(slots, exportPrice = tariff) {
   const constraints = {};
   const variables = {};
   let base = 0;
@@ -237,7 +237,7 @@ function perfectBound(slots) {
     assert(Number.isFinite(total), 'Missing price');
     const demand = Math.max(0, load - pv);
     const surplus = Math.max(0, pv - load);
-    base += demand * total - surplus * tariff;
+    base += demand * total - surplus * exportPrice;
     const balance = `balance${i}`;
     const input = `input${i}`;
     const solar = `solar${i}`;
@@ -250,7 +250,7 @@ function perfectBound(slots) {
     constraints[stored] = { max: i === slots.length - 1 ? 0 : capacity - reserve };
     variables[`g${i}`] = { euros: total, [input]: 1, [balance]: -eta };
     variables[`p${i}`] = {
-      euros: tariff, [input]: 1, [solar]: 1, [balance]: -eta,
+      euros: exportPrice, [input]: 1, [solar]: 1, [balance]: -eta,
     };
     variables[`d${i}`] = { euros: -total, [output]: 1, [balance]: 1 / eta };
     variables[`s${i}`] = { [stored]: 1, [balance]: 1 };
@@ -270,6 +270,7 @@ function compare(number, reconstructed) {
   const auditReconstruction = replay(slots, null, reconstructed);
   const candidate = replay(slots);
   const bound = perfectBound(slots);
+  const importBound = perfectBound(slots, 0);
   return {
     day: number + 1,
     profile: profiles[number % profiles.length],
@@ -279,6 +280,13 @@ function compare(number, reconstructed) {
     candidate,
     budgetOnly: replay(slots, null, current, true, 'CONSTANT'),
     bounded: replay(slots, null, current, true),
+    importComparison: {
+      bound: importBound,
+      gap: candidate.cost - importBound,
+      vsNormal: candidate.cost - normal.cost,
+      vsFrozen: candidate.cost - frozen.cost,
+      vsAuditReconstruction: candidate.cost - auditReconstruction.cost,
+    },
     bound,
     vsAuditReconstruction: candidate.bill - auditReconstruction.bill,
     vsNormal: candidate.bill - normal.bill,
@@ -417,7 +425,8 @@ if (require.main === module) {
     auditReconstruction: `Reconstruction only: ${audit} with replacement solver ${replacement}`,
     historicalOriginal: 'unavailable: solver 683debb',
     frozen: '52a1db3 with e0c0e73',
-    bound: 'perfect foresight lower bound in EUR (relaxed)',
+    bound: 'Net bill lower bound including export revenue (EUR, relaxed)',
+    importComparison: 'Import only: cost and relaxed lower bound exclude export revenue (EUR)',
     candidate: 'Unbounded candidate cores, not main',
     budgetOnly: 'Diagnostic only: no discharge during the remaining hour (h)',
     bounded: 'Budget followed by immediate NORMAL (n)',

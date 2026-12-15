@@ -11,7 +11,6 @@ const {
   DEFAULT_BATTERY_CAPACITY_KWH,
   DEFAULT_TARGET_SOC,
   DEFAULT_MIN_SOC_THRESHOLD,
-  DEFAULT_MIN_PROFIT_CENT_PER_KWH,
   PRICE_TIMEZONE,
 } = require('../constants');
 const { getBatteryTargetState } = require('./battery-target-state');
@@ -179,7 +178,6 @@ function getStrategyInputHash(host) {
   const effLoss = host.normalizedEfficiencyLoss || 0;
   const batteryCapacity = parseFloat(batteryDevice?.getSetting('battery_capacity')) || DEFAULT_BATTERY_CAPACITY_KWH;
   const minSocThreshold = Number(host.getSettingOrDefault('min_soc_threshold', DEFAULT_MIN_SOC_THRESHOLD)) || 0;
-  const minProfitCent = Number(host.getSettingOrDefault('min_profit_cent_per_kwh', DEFAULT_MIN_PROFIT_CENT_PER_KWH)) || 0;
   const productionHistory = serializeStrategyInput(host.productionHistory || {});
   const consumptionHistory = serializeStrategyInput(host.consumptionHistory || {});
   const batteryHistory = serializeStrategyInput(host.batteryHistory || {});
@@ -195,7 +193,6 @@ function getStrategyInputHash(host) {
     effLoss,
     batteryCapacity,
     minSocThreshold,
-    minProfitCent,
     priceSignature,
     productionHistory,
     consumptionHistory,
@@ -286,10 +283,6 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
     targetSoc: maxTargetSoc,
   });
 
-  // Economic inputs / constraints (no new settings):
-  // - min_soc_threshold is the lower SoC bound
-  // - min_profit_cent_per_kwh is the minimum profit margin
-  // - battery energy cost basis is derived from the same combined energyCost shown in the UI
   const minSocThresholdPercent = Number(host.getSettingOrDefault('min_soc_threshold', DEFAULT_MIN_SOC_THRESHOLD));
   const minSocThreshold = Math.max(0, Math.min(100, minSocThresholdPercent)) / 100;
   const configuredMinEnergyKWh = batteryCapacity * minSocThreshold;
@@ -304,9 +297,6 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
   const batteryCostInfo = currentSoc > 0.05
     ? host.combineBatteryCost(trackedCost, storedKWh, batteryCapacity)
     : null;
-
-  const minProfitCent = Number(host.getSettingOrDefault('min_profit_cent_per_kwh', DEFAULT_MIN_PROFIT_CENT_PER_KWH));
-  const minProfitEurPerKWh = Number.isFinite(minProfitCent) ? Math.max(0, minProfitCent) / 100 : 0;
 
   host.log('\n=== BATTERY STATUS ===');
   host.log(`Current SoC: ${(currentSoc * 100).toFixed(1)}%, Optimization target: ${(maxTargetSoc * 100).toFixed(1)}%`);
@@ -345,8 +335,6 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
       intervalHours: INTERVAL_HOURS,
       efficiencyLoss: BATTERY_EFFICIENCY_LOSS,
       minEnergyKWh,
-      batteryCostEurPerKWh: batteryCostInfo?.avgPrice,
-      minProfitEurPerKWh,
       forecastOptions: {
         enableSunriseBias: true,
         sunriseBiasLevel: 'medium',

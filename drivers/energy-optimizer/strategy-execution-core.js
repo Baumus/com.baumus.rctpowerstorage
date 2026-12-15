@@ -1,6 +1,6 @@
 'use strict';
 
-const { DEFAULT_TARGET_SOC, SOLAR_FEED_IN_TARIFF_EUR_PER_KWH } = require('./constants');
+const { DEFAULT_TARGET_SOC } = require('./constants');
 
 /**
  * Strategy execution logic - pure functions for battery mode decisions
@@ -64,7 +64,7 @@ function getPlannedGridEnergyKWh(interval) {
   return 0;
 }
 
-function getFutureCheapGridChargeReservation(strategy, currentStartMs, feedInTariff) {
+function getFutureCheapGridChargeReservation(strategy, currentStartMs) {
   if (!Array.isArray(strategy?.chargeIntervals) || !Number.isFinite(currentStartMs)) {
     return { energyKWh: 0, cheapestPrice: null };
   }
@@ -77,7 +77,7 @@ function getFutureCheapGridChargeReservation(strategy, currentStartMs, feedInTar
 
     const plannedGridEnergyKWh = getPlannedGridEnergyKWh(interval);
     const intervalPrice = Number.isFinite(interval.total) ? interval.total : null;
-    if (!(plannedGridEnergyKWh > 0) || !(intervalPrice < feedInTariff)) return result;
+    if (!(plannedGridEnergyKWh > 0) || !(intervalPrice < 0)) return result;
 
     return {
       energyKWh: result.energyKWh + plannedGridEnergyKWh,
@@ -309,7 +309,6 @@ function decideBatteryMode(params) {
   const futureCheapGridReservation = getFutureCheapGridChargeReservation(
     strategy,
     currentStartMs,
-    SOLAR_FEED_IN_TARIFF_EUR_PER_KWH,
   );
   const hasGridPowerForReservation = typeof gridPower === 'number' && Number.isFinite(gridPower);
   const isExportingNow = hasGridPowerForReservation && gridPower <= solarThreshold;
@@ -338,7 +337,7 @@ function decideBatteryMode(params) {
       return {
         mode: BATTERY_MODE.CONSTANT,
         intervalIndex: currentIntervalIndex,
-        reason: `PV active (${solarProductionW.toFixed(0)} W) but reserving ${futureCheapGridReservation.energyKWh.toFixed(2)} kWh headroom for future grid charging below feed-in tariff (min ${futureCheapGridReservation.cheapestPrice?.toFixed(4)} €/kWh < ${SOLAR_FEED_IN_TARIFF_EUR_PER_KWH.toFixed(4)} €/kWh)`,
+        reason: `PV active: reserving ${futureCheapGridReservation.energyKWh.toFixed(2)} kWh for negative import prices (min ${futureCheapGridReservation.cheapestPrice?.toFixed(4)} €/kWh)`,
       };
     }
 

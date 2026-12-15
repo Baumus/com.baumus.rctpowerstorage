@@ -359,7 +359,7 @@ describe('EnergyOptimizerDevice resource optimization', () => {
       expect(optimizer.debug.mock.calls.some((call) => String(call[0]).includes('🌅 Forcing strategy recalc'))).toBe(true);
     });
 
-    it('should pass combined battery cost basis + min SoC to LP and expose same values in strategy batteryStatus', async () => {
+    it('passes the reserve to LP but keeps inventory cost in batteryStatus only', async function() {
       jest.resetModules();
       jest.doMock('homey', () => ({ Device: class {} }), { virtual: true });
 
@@ -425,8 +425,8 @@ describe('EnergyOptimizerDevice resource optimization', () => {
 
       expect(lpSpy).toHaveBeenCalled();
       const passedParams = lpSpy.mock.calls[0][1];
-      expect(passedParams.batteryCostEurPerKWh).toBeCloseTo(0.123, 6);
-      expect(passedParams.minProfitEurPerKWh).toBeCloseTo(0.08, 6);
+      expect(passedParams).not.toHaveProperty('batteryCostEurPerKWh');
+      expect(passedParams).not.toHaveProperty('minProfitEurPerKWh');
       expect(passedParams.minEnergyKWh).toBeCloseTo(2.0, 6);
 
       expect(optimizer.currentStrategy.batteryStatus.storedKWh).toBeCloseTo(5.0, 6);
