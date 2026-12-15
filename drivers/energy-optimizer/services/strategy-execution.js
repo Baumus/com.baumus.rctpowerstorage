@@ -468,11 +468,12 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
       // The physical change starts the deadline, not the subsequent Homey report.
       decision.kickstartSuperseded = superseded;
       decision.onKickstartConfirmed = () => {
-        if (confirmed || !current() || host.currentStrategy !== plan || plan.invalid) return;
+        if (confirmed || !current() || host.currentStrategy !== plan || plan.invalid) return false;
         host.pvKickstartAttemptsToday = (host.pvKickstartAttemptsToday || 0) + 1;
         host.pvKickstartLastTriggerMs = Date.now();
         confirmed = scheduleKickstart(host, epoch, dispatchSlot);
         recordMode();
+        return true;
       };
     }
     const applied = await host.applyBatteryMode(batteryDevice, decision, epoch);

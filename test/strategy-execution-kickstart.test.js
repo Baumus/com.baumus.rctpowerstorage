@@ -113,6 +113,109 @@ describe('strategy-execution PV kickstart', () => {
     return { host, battery };
   }
 
+  function slotDispatch() {
+    const { host, battery } = realDispatch();
+    host.controlEpoch = 1;
+    host.homey.clock = { getTimezone: () => 'Europe/Berlin' };
+    const setting = host.getSettingOrDefault;
+    host.getSettingOrDefault = (key, fallback) => (key === 'daily_fetch_hour' ? 13 : setting(key, fallback));
+    host.priceSession = {
+      home: '', hour: 13, zone: 'Europe/Berlin', epoch: 1, recovery: { inspect: () => ({ complete: true }) },
+    };
+    const plan = host.currentStrategy;
+    host.calculateOptimalStrategy = jest.fn(async () => {
+      host.currentStrategy = plan;
+    });
+    host.lastDataSlot = Date.now();
+    host.clearOverride = jest.fn();
+    ['decideSlot', 'decisionInputs', 'invalidPlan', 'releaseOverride', 'updateDeviceData'].forEach((method) => {
+      host[method] = jest.fn(Optimizer.prototype[method]);
+    });
+    const solar = host.getDeviceById('solar-panel');
+    [battery, solar].forEach((device) => {
+      device.ensureConnection = jest.fn();
+      device.conn = {
+        conn: {}, cache: { entries: new Map() }, _enqueueRequest: (read) => read(), _queryNow: jest.fn(),
+      };
+    });
+    battery.setControlTowers = jest.fn();
+    const readings = [1, 100, 100, 0.5, 1, 100, 100, 0.6];
+    battery.conn._queryNow.mockImplementation(() => readings.shift());
+    solar.conn._queryNow.mockReturnValue(0);
+    return {
+      host, battery, solar, plan,
+    };
+  }
+
+  async function heartbeat(solarW, mode) {
+    const {
+      host, battery, solar, plan,
+    } = slotDispatch();
+    const failure = new Error('status unavailable');
+    host.setCapabilityValueIfChanged.mockImplementation(async (key, value) => {
+      if (key === 'optimizer_status' && value === 'status.battery_use_enabled' && Date.now() === host.lastDataSlot) throw failure;
+    });
+    await host.updateDeviceData();
+    expect(host.decideSlot).toHaveBeenCalledTimes(1);
+    expect(battery.enableDefaultOperatingMode).toHaveBeenCalledTimes(1);
+    expect(host.pvKickstartAttemptsToday).toBe(1);
+    expect(jest.getTimerCount()).toBe(1);
+    await jest.advanceTimersByTimeAsync(60000);
+    await host.updateDeviceData();
+    solar.conn._queryNow.mockReturnValue(solarW / 2);
+    await jest.advanceTimersByTimeAsync(239999);
+    expect(host.decisionInputs).toHaveBeenCalledTimes(1);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(host.error.mock.calls).toEqual([[expect.stringContaining('kickstart'), failure]]);
+    expect({
+      invalid: host.invalidPlan.mock.calls.length,
+      releases: host.releaseOverride.mock.calls.length,
+      samples: host.decisionInputs.mock.calls.length,
+      decisions: battery.disableBatteryDischarge.mock.calls.length + battery.enableDefaultOperatingMode.mock.calls.length,
+    }).toEqual({
+      invalid: 0, releases: 0, samples: 2, decisions: 2,
+    });
+    expect(host.currentStrategy).toBe(plan);
+    expect(await host.decisionInputs.mock.results[1].value).toMatchObject({ solar: solarW, soc: 60 });
+    expect(host.lastBatteryMode).toBe(mode);
+    expect(host.pvKickstartAttemptsToday).toBe(1);
+    expect(jest.getTimerCount()).toBe(0);
+  }
+
+  it('survives the 08:01 heartbeat and selects CONSTANT at 08:05 with 40 W', heartbeat.bind(null, 40, BATTERY_MODE.CONSTANT));
+  it('survives the 08:01 heartbeat and selects NORMAL at 08:05 with 400 W', heartbeat.bind(null, 400, BATTERY_MODE.NORMAL));
+
+  it('propagates a rejected NORMAL write through decideSlot', async function rejectedWrite() {
+    const { host, battery } = slotDispatch();
+    battery.enableDefaultOperatingMode.mockRejectedValue(new Error('write failed'));
+    await expect(host.decideSlot(1, Date.now())).rejects.toThrow('write failed');
+    expect(host.currentStrategy).toBeNull();
+    expect(host.pvKickstartAttemptsToday || 0).toBe(0);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('does not mask invalidation after a failed kickstart timeline report', async function invalidation() {
+    const { host, plan } = slotDispatch();
+    const failure = new Error('timeline unavailable');
+    host.logBatteryModeChange.mockRejectedValue(failure);
+    await expect(host.decideSlot(1, Date.now())).resolves.toBe(true);
+    expect(host.error).toHaveBeenCalledWith(expect.stringContaining('kickstart'), failure);
+    plan.invalid = true;
+    await jest.advanceTimersByTimeAsync(60000);
+    await host.updateDeviceData();
+    expect(host.releaseOverride).toHaveBeenCalledTimes(1);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('preserves ordinary NORMAL reporting errors outside kickstart', async function ordinaryNormal() {
+    const { host, plan } = slotDispatch();
+    plan.dischargeIntervals = [{ index: 24 }];
+    host.logBatteryModeChange.mockRejectedValue(new Error('ordinary report'));
+    await expect(host.decideSlot(1, Date.now())).rejects.toThrow('ordinary report');
+    expect(host.currentStrategy).toBeNull();
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
   async function checkReporting(action) {
     const { host, battery } = realDispatch();
     let finish;
@@ -126,7 +229,7 @@ describe('strategy-execution PV kickstart', () => {
     });
     const start = Date.now();
     const run = executeOptimizationStrategy(host);
-    if (action === 'reject') await expect(run).rejects.toThrow('status unavailable');
+    if (action === 'reject') await expect(run).resolves.toBe(true);
     await jest.advanceTimersByTimeAsync(0);
     expect(battery.enableDefaultOperatingMode).toHaveBeenCalledTimes(1);
     expect(host.pvKickstartAttemptsToday).toBe(1);
