@@ -39,6 +39,35 @@ const timelineService = require('./services/timeline');
 const deviceLookupCache = require('./services/device-lookup-cache');
 const deviceUtils = require('./services/device-utils');
 
+// Match the optimizer's numeric controls in driver.compose.json.
+const optimizerRanges = {
+  target_soc: [50, 100],
+  min_soc_threshold: [0, 20],
+  charge_power_kw: [1, 10],
+  battery_efficiency_loss: [0, 25],
+  expensive_price_factor: [1, 1.5],
+  min_profit_cent_per_kwh: [0, 20],
+  forecast_days: [1, 14],
+  daily_fetch_hour: [0, 23],
+};
+
+function validateSettings(settings, changedKeys) {
+  for (const [key, [min, max]] of Object.entries(optimizerRanges)) {
+    const value = settings[key];
+    if (value === undefined && !changedKeys.includes(key)) continue;
+    if (!Number.isFinite(value) || value < min || value > max
+      || (['forecast_days', 'daily_fetch_hour'].includes(key) && !Number.isInteger(value))) {
+      throw new Error(`Invalid setting: ${key} (${min}–${max})`);
+    }
+  }
+  for (const key of ['battery_device_id', 'tibber_token', 'tibber_home_id', 'grid_device_id', 'solar_device_id']) {
+    const value = settings[key];
+    if (value === undefined && !changedKeys.includes(key)) continue;
+    const optional = key === 'grid_device_id' || key === 'solar_device_id';
+    if (typeof value !== 'string' || (!optional && !value.trim())) throw new Error(`Invalid setting: ${key}`);
+  }
+}
+
 class EnergyOptimizerDevice extends RCTDevice {
 
   // Homey exposes availability as a boolean, not the current reason.
@@ -179,20 +208,21 @@ class EnergyOptimizerDevice extends RCTDevice {
   /**
    * Normalize and validate numeric settings
    */
-  normalizeNumericSettings() {
-    const targetSoc = Number(this.getSettingOrDefault('target_soc', DEFAULT_TARGET_SOC));
+  normalizeNumericSettings(settings) {
+    const read = (key, fallback) => (settings ? settings[key] ?? fallback : this.getSettingOrDefault(key, fallback));
+    const targetSoc = Number(read('target_soc', DEFAULT_TARGET_SOC));
     this.normalizedTargetSoc = Math.min(100, Math.max(0, targetSoc)) / 100;
 
-    const chargePowerKW = Number(this.getSettingOrDefault('charge_power_kw', DEFAULT_CHARGE_POWER_KW));
+    const chargePowerKW = Number(read('charge_power_kw', DEFAULT_CHARGE_POWER_KW));
     this.normalizedChargePowerKW = chargePowerKW > 0 ? chargePowerKW : DEFAULT_CHARGE_POWER_KW;
 
-    const efficiencyLoss = Number(this.getSettingOrDefault('battery_efficiency_loss', DEFAULT_EFFICIENCY_LOSS_PERCENT));
+    const efficiencyLoss = Number(read('battery_efficiency_loss', DEFAULT_EFFICIENCY_LOSS_PERCENT));
     this.normalizedEfficiencyLoss = Math.min(50, Math.max(0, efficiencyLoss)) / 100;
 
-    const minProfitCent = Number(this.getSettingOrDefault('min_profit_cent_per_kwh', DEFAULT_MIN_PROFIT_CENT_PER_KWH));
+    const minProfitCent = Number(read('min_profit_cent_per_kwh', DEFAULT_MIN_PROFIT_CENT_PER_KWH));
     this.normalizedMinProfitEurPerKWh = minProfitCent / 100;
 
-    const expensivePriceFactor = Number(this.getSettingOrDefault('expensive_price_factor', DEFAULT_EXPENSIVE_PRICE_FACTOR));
+    const expensivePriceFactor = Number(read('expensive_price_factor', DEFAULT_EXPENSIVE_PRICE_FACTOR));
     this.normalizedExpensivePriceFactor = expensivePriceFactor > 0 ? expensivePriceFactor : DEFAULT_EXPENSIVE_PRICE_FACTOR;
   }
 
@@ -450,6 +480,7 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.startingControl = false;
     this.lastOptimizationSlot = null;
     this.priceSession = null;
+    this.pendingSettings = null;
     this.refreshPriceSettings = false;
     this.priceCache = [];
     this.currentStrategy = null;
@@ -589,8 +620,12 @@ class EnergyOptimizerDevice extends RCTDevice {
       && slotStart(Date.now()) === slot;
 
     try {
-      // Homey commits new settings after onSettings returns. Never fetch
-      // against the old home during the callback.
+      // Do not assume when Homey getters reflect accepted callbacks.
+      if (this.pendingSettings) {
+        const changes = Object.entries(this.pendingSettings.changes);
+        if (changes.some(([key, value]) => this.getSetting(key) !== value)) return;
+        this.pendingSettings = null;
+      }
       if (this.refreshPriceSettings && !this.validateConfiguration().valid) {
         await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.error_config'));
         return;
@@ -1011,53 +1046,75 @@ class EnergyOptimizerDevice extends RCTDevice {
    * onSettings is called when the user updates the device's settings
    */
   async onSettings({ oldSettings, newSettings, changedKeys }) {
-    this.log('Energy Optimizer settings were changed');
-    this.log('Changed keys:', changedKeys);
+    // Overlapping callbacks can carry stale values for unchanged keys.
+    const pending = this.pendingSettings;
+    const changes = { ...pending?.changes };
+    const priceChange = changedKeys.some((key) => ['tibber_home_id', 'tibber_token', 'daily_fetch_hour'].includes(key));
+    const sourceChange = changedKeys.some((key) => ['battery_device_id', 'grid_device_id', 'solar_device_id'].includes(key));
+    if (!priceChange && !sourceChange && !changedKeys.some((key) => Object.keys(optimizerRanges).includes(key))) return;
 
-    // Re-normalize numeric settings
-    this.normalizeNumericSettings();
-
-    // Restart optimizer if critical settings changed
-    const criticalSettings = [
-      'tibber_token',
-      'tibber_home_id',
-      'battery_device_id',
-      'daily_fetch_hour',
-    ];
-
-    const needsRestart = changedKeys.some((key) => criticalSettings.includes(key));
-
-    if (needsRestart && !this.controlStopped && this.getCapabilityValue('onoff')) {
-      this.log('Critical settings changed, restarting optimizer...');
-      const priceChange = changedKeys.some((key) => ['tibber_home_id', 'tibber_token', 'daily_fetch_hour'].includes(key));
-      const repairConfig = priceChange && this.configUnavailable;
-      const stopping = this.stopOptimizer();
-      // Carry ownership across this synchronous cancellation only. A later
-      // unavailable report or OFF during teardown must still supersede it.
-      this.configUnavailable = repairConfig;
-      const epoch = this.controlEpoch;
-      await stopping;
-      if (epoch !== this.controlEpoch || this.deleted) return;
-      if (priceChange) {
-        this.refreshPriceSettings = true;
-        this.controlStopped = false;
-        return;
-      }
-      await this.startOptimizer();
-    } else if (changedKeys.some((key) => [
-      'target_soc',
-      'charge_power_kw',
-      'battery_efficiency_loss',
-      'expensive_price_factor',
-      'min_profit_cent_per_kwh',
-      'forecast_days',
-    ].includes(key))) {
-      // Recalculate strategy if optimization parameters changed
-      this.log('Optimization parameters changed, recalculating strategy...');
-      if (this.priceCache && this.priceCache.length > 0) {
-        await this.calculateOptimalStrategy({ force: true });
-      }
+    for (const key of changedKeys) {
+      if (!(key in newSettings)) throw new Error(`Missing setting: ${key}`);
+      changes[key] = newSettings[key];
     }
+    const settings = { ...(oldSettings || this.getSettings?.()), ...newSettings, ...changes };
+    validateSettings(settings, changedKeys);
+    this.normalizeNumericSettings(settings);
+    if (sourceChange) {
+      this._invalidateDeviceCache();
+      this.lastMeterReading = null;
+      this.liveEnergyState = null;
+      this.lastOptimizationSoC = undefined;
+    }
+
+    if (pending && this.controlStopped) {
+      // Join the in-flight release. A tariff change vetoes reuse permanently.
+      pending.changes = changes;
+      if (priceChange) pending.prices = null;
+      return;
+    }
+    if (this.controlStopped || !this.getCapabilityValue('onoff')) {
+      this.currentStrategy = null;
+      this._lastStrategyInputHash = null;
+      return;
+    }
+
+    // Invalidate outstanding decisions and release the old owner before
+    // sampling the new sources. Keep only settled, unaffected price data.
+    const transition = {
+      changes,
+      prices: !priceChange && !this._updateDeviceDataRunning && !this.startingControl && this.priceSession,
+    };
+    const cache = this.priceCache;
+    const repairConfig = this.configUnavailable;
+    let stopping;
+    if (priceChange) {
+      stopping = this.stopOptimizer();
+    } else {
+      this.cancelControl();
+      stopping = this.releaseOverride(true);
+    }
+    this.configUnavailable = repairConfig;
+    this.pendingSettings = transition;
+    try {
+      await stopping;
+    } catch (error) {
+      if (this.pendingSettings === transition) this.pendingSettings = null;
+      throw error;
+    }
+    // OFF cancels the transition; deletion must never resume control.
+    if (this.pendingSettings !== transition || this.deleted) return;
+    const { prices } = transition;
+    if (prices) {
+      // Meter accounting uses session identity to join elapsed tariffs.
+      prices.epoch = this.controlEpoch;
+      this.priceSession = prices;
+      this.priceCache = cache;
+    }
+    // The next poll owns the single replan, including fresh measured capacity
+    // and SoC. Price changes still require a recovery-only tick first.
+    this.refreshPriceSettings = !prices;
+    this.controlStopped = false;
   }
 
   /**
