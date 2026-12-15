@@ -1,5 +1,6 @@
 'use strict';
 
+const { slotStart } = require('./price-recovery-core');
 const delivery = require('./services/slot-delivery');
 const modeControl = require('../rct-power-storage-dc/mode-control');
 const RCTDevice = require('../../lib/rct-device');
@@ -200,8 +201,9 @@ class EnergyOptimizerDevice extends RCTDevice {
     // Initialize tracking variables for time-based checks
     this.priceSession = null;
     this.refreshPriceSettings = false;
-    this.lastOptimizationCheckMinute = -1;
-    this.lastDataCollectionMinute = -1;
+    this.lastOptimizationSlot = null;
+    this.lastDataSlot = null;
+    this.planningSource = null;
     this.lastBatteryMode = null;
 
     // Initialize capabilities if missing
@@ -288,7 +290,8 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.log('Optimizer toggled:', value);
 
     const wasRunning = !this.controlStopped;
-    if (value && wasRunning && this.delivery?.charge) return true;
+    if (value && wasRunning && (this.delivery?.charge || this.startingControl
+      || this.lastOptimizationSlot === slotStart(Date.now()))) return true;
     // Only consecutive OFF requests share a handover. An intervening ON
     // starts a new epoch even if its store write is still queued.
     if (!value && this.handover && this.handover.epoch === this.controlEpoch) {
@@ -322,7 +325,10 @@ class EnergyOptimizerDevice extends RCTDevice {
    * Start the Energy Optimizer
    */
   async startOptimizer() {
-    if (this.deleted) return;
+    const slot = slotStart(Date.now());
+    if (this.deleted || this.startingControl || this.lastOptimizationSlot === slot) return;
+    this.startingControl = true;
+    this.lastOptimizationSlot = slot;
     this.controlStopped = false;
     const epoch = this.controlEpoch;
     this.log('Starting Energy Optimizer...');
@@ -352,11 +358,10 @@ class EnergyOptimizerDevice extends RCTDevice {
       }
 
       // Run initial price fetch, optimization and data collection
-      const started = Date.now();
       const fetched = await this.fetchPricesFromTibber();
       if (epoch !== this.controlEpoch) return;
       const prices = tibberPrices.coverage(this);
-      if (prices?.complete && prices.start > started) {
+      if (prices?.complete && prices.start !== slot) {
         this.priceSession.recoveredSlot = prices.start;
         await this.invalidPlan(epoch);
         if (epoch === this.controlEpoch && !this.releasePending) {
@@ -370,17 +375,20 @@ class EnergyOptimizerDevice extends RCTDevice {
         await this.invalidPlan(epoch);
         return;
       }
+      if (slotStart(Date.now()) !== slot) return;
       await this.calculateOptimalStrategy({ force: true });
-      if (epoch !== this.controlEpoch) return;
+      if (epoch !== this.controlEpoch || slotStart(Date.now()) !== slot) return;
+      this.lastDataSlot = slot;
       await this.collectCurrentData();
 
       // Execute the strategy immediately to set correct battery mode
-      if (epoch !== this.controlEpoch) return;
-      const applied = await this.executeOptimizationStrategy();
-      if (epoch !== this.controlEpoch || applied === false) return;
+      if (epoch !== this.controlEpoch || slotStart(Date.now()) !== slot) return;
+      const applied = await this.executeOptimizationStrategy(slot);
+      if (epoch !== this.controlEpoch || slotStart(Date.now()) !== slot || applied === false) return;
+      this.rememberPlanningSource();
       await this.setAvailable();
+      if (epoch !== this.controlEpoch || slotStart(Date.now()) !== slot) return;
       this.configUnavailable = false;
-      if (epoch !== this.controlEpoch) return;
       await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.active'));
 
       this.log('✓ Energy Optimizer started successfully');
@@ -391,6 +399,35 @@ class EnergyOptimizerDevice extends RCTDevice {
       if (!this.currentStrategy && !this.releasePending) await this.releaseOverride(true);
       await this.setCapabilityValueIfChanged('optimizer_status', `${this.homey.__('status.error')}: ${error.message}`);
       await this.setUnavailable(error.message);
+    } finally {
+      if (epoch === this.controlEpoch) this.startingControl = false;
+    }
+  }
+
+  rememberPlanningSource() {
+    const battery = this.controlledBattery;
+    const connection = battery?.conn;
+    this.planningSource = { battery, connection, socket: connection?.conn };
+  }
+
+  async replanMissedSlot(epoch, slot) {
+    // Socket identity can disprove continuity, not prove uninterrupted RCT
+    // service. Refresh the forecast only; never authorize a late write.
+    const source = this.planningSource;
+    if (!source?.socket || this.delivery?.charge || this.releasePending) return;
+    const { battery, connection, socket } = source;
+    const current = () => this.controlEpoch === epoch && !this.controlStopped && !this.deleted
+      && slotStart(Date.now()) === slot && this.planningSource === source
+      && this.controlledBattery === battery && battery.getAvailable() && !battery.deleted
+      && battery.conn === connection && connection.conn === socket && !socket.destroyed
+      && tibberPrices.coverage(this)?.complete && !this.priceSession.degraded;
+    if (!current()) return;
+    const { value, expires } = await strategyExecutionService.sampleSoc(this, battery);
+    if (!current() || value === null || Date.now() >= expires) return;
+    await this.calculateOptimalStrategy({ force: true, measuredSoc: value });
+    if (epoch === this.controlEpoch && (!current() || Date.now() >= expires)) {
+      this.planningSource = null;
+      this._lastStrategyInputHash = null;
     }
   }
 
@@ -402,6 +439,9 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.controlEpoch = (this.controlEpoch || 0) + 1;
     this.configUnavailable = false;
     this.controlStopped = true;
+    this.startingControl = false;
+    this.lastOptimizationSlot = null;
+    this.planningSource = null;
     this.priceSession = null;
     this.refreshPriceSettings = false;
     this.priceCache = [];
@@ -523,14 +563,16 @@ class EnergyOptimizerDevice extends RCTDevice {
     }
 
     // Mutex: avoid overlapping ticks if a previous tick is still running
-    if (this._updateDeviceDataRunning) {
+    if (this.startingControl || this._updateDeviceDataRunning) {
       this.debug('⏭️ Skipping update tick (previous still running)');
       return;
     }
     this._updateDeviceDataRunning = true;
 
     const now = new Date();
-    const currentMinute = now.getMinutes();
+    const slot = slotStart(now.getTime());
+    const current = () => epoch === this.controlEpoch && !this.controlStopped && !this.deleted
+      && slotStart(Date.now()) === slot;
 
     try {
       // Homey commits new settings after onSettings returns. Never fetch
@@ -543,6 +585,8 @@ class EnergyOptimizerDevice extends RCTDevice {
       this.refreshPriceSettings = false;
       const recovering = prices && (!prices.complete || this.priceSession.degraded);
       if (recovering) {
+        this.planningSource = null;
+        this.lastOptimizationSlot = slot;
         await this.recoverPrices(epoch, prices);
         if (epoch !== this.controlEpoch) return;
       } else {
@@ -557,25 +601,34 @@ class EnergyOptimizerDevice extends RCTDevice {
       }
 
       // Check for data collection (every 15 minutes: 0, 15, 30, 45)
-      const isQuarterHour = (currentMinute % 15 === 0);
-      if (isQuarterHour && this.lastDataCollectionMinute !== currentMinute) {
+      if (!current()) return;
+      const isQuarterHour = now.getTime() - slot < 60000;
+      if (isQuarterHour && this.lastDataSlot !== slot) {
         this.log(`📊 Data collection triggered at ${now.toLocaleTimeString('de-DE')}`);
-        this.lastDataCollectionMinute = currentMinute;
+        this.lastDataSlot = slot;
         await this.collectCurrentData();
       }
 
-      if (recovering) return;
+      if (recovering || !current()) return;
       if (prices && (this.priceSession?.recoveredSlot === prices.start
         || tibberPrices.coverage(this)?.start !== prices.start)) return;
-      // Check for optimization execution (every 15 minutes: 0, 15, 30, 45)
-      if (isQuarterHour && this.lastOptimizationCheckMinute !== currentMinute) {
+      if (this.lastOptimizationSlot == null || slot > this.lastOptimizationSlot) {
+        const skipped = this.lastOptimizationSlot != null
+          && slot - this.lastOptimizationSlot > INTERVAL_MINUTES * 60000;
+        this.lastOptimizationSlot = slot;
+        if (!isQuarterHour || skipped) {
+          await this.replanMissedSlot(epoch, slot);
+          return;
+        }
+        this.planningSource = null;
         this.log(`⚡ Optimization check triggered at ${now.toLocaleTimeString('de-DE')}`);
-        this.lastOptimizationCheckMinute = currentMinute;
         if (epoch !== this.controlEpoch) return;
-        await this.calculateOptimalStrategy();
-        if (epoch !== this.controlEpoch) return;
+        await this.calculateOptimalStrategy({ force: true });
+        if (!current()) return;
         const plan = this.currentStrategy;
-        const applied = await this.executeOptimizationStrategy();
+        const applied = await this.executeOptimizationStrategy(slot);
+        if (!current()) return;
+        if (applied === true) this.rememberPlanningSource();
         if (applied === true && this.configUnavailable && epoch === this.controlEpoch
           && !this.controlStopped && !this.deleted && !this.releasePending && this.getCapabilityValue('onoff')
           && plan && !plan.invalid && plan === this.currentStrategy && prices?.complete
@@ -747,9 +800,9 @@ class EnergyOptimizerDevice extends RCTDevice {
   /**
    * Execute the current optimization strategy
    */
-  async executeOptimizationStrategy() {
+  async executeOptimizationStrategy(slot = slotStart(Date.now())) {
     if (tibberPrices.coverage(this)?.complete === false) return this.invalidPlan(this.controlEpoch);
-    return strategyExecutionService.executeOptimizationStrategy(this, this.controlEpoch);
+    return strategyExecutionService.executeOptimizationStrategy(this, this.controlEpoch, slot);
   }
 
   /**
@@ -768,6 +821,7 @@ class EnergyOptimizerDevice extends RCTDevice {
   async applyBatteryMode(batteryDevice, decision, epoch = this.controlEpoch) {
     const plan = this.currentStrategy;
     const current = () => !this.ownerRelease && !this.controlStopped && !this.deleted && epoch === this.controlEpoch
+      && (decision.dispatchSlot == null || slotStart(Date.now()) === decision.dispatchSlot)
       && (!decision.slot?.charge || (this.delivery === decision.slot && Date.now() < decision.slot.deadline))
       && Boolean(plan) && plan === this.currentStrategy && !plan.invalid
       && (decision.mode === 'NORMAL' || (Date.now() < decision.socExpires

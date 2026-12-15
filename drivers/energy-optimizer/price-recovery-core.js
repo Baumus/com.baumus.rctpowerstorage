@@ -93,4 +93,4 @@ function createPriceRecovery(timeZone, fetchHour) {
   };
 }
 
-module.exports = { createPriceRecovery };
+module.exports = { createPriceRecovery, slotStart };
