@@ -1,5 +1,7 @@
 'use strict';
 
+const { FLOOR } = require('./reserve');
+
 const { optimizeStrategyWithLp } = require('../plan-worker');
 const {
   filterCurrentAndFutureIntervals,
@@ -279,7 +281,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
   });
 
   const minSocThresholdPercent = Number(host.getSettingOrDefault('min_soc_threshold', DEFAULT_MIN_SOC_THRESHOLD));
-  const minSocThreshold = Math.max(0, Math.min(100, minSocThresholdPercent)) / 100;
+  const minSocThreshold = Math.max(FLOOR, Math.min(100, minSocThresholdPercent)) / 100;
   const configuredMinEnergyKWh = batteryCapacity * minSocThreshold;
   const maxEnergyKWh = targetEnergyKWh;
   const minEnergyKWh = Math.min(
@@ -348,7 +350,9 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
       batteryHistory: host.batteryHistory || {},
       houseLoadHistory: host.houseLoadHistory || {},
     },
-    (failure) => { planningFailure = failure; },
+    (failure) => {
+      planningFailure = failure;
+    },
   );
   if (host.pendingPlan !== request || epoch !== host.controlEpoch || host.deleted) return;
   host.log(`Planner result: ${JSON.stringify(planningFailure || { elapsedMs: Date.now() - solveStarted, grid: lpResult?.plannedCharging?.gridEnergyKWh, savings: lpResult?.savings })}`);

@@ -27,6 +27,7 @@ const tibberPrices = require('./services/tibber-prices');
 const batteryTracking = require('./services/battery-tracking');
 const dataCollection = require('./services/data-collection');
 const gridPowerService = require('./services/grid-power');
+const reserve = require('./services/reserve');
 const strategyExecutionService = require('./services/strategy-execution');
 const batteryModeService = require('./services/battery-mode');
 const strategyCalculationService = require('./services/strategy-calculation');
@@ -622,6 +623,52 @@ class EnergyOptimizerDevice extends RCTDevice {
    * Central update method - called by RCTDevice.startPolling()
    * This is the main heartbeat of the optimizer
    */
+  startPolling() {
+    super.startPolling();
+    if (!this.deleted) {
+      this.reserveTimer = setInterval(() => this.checkReserve().catch((err) => this.error('Reserve check', err)), 10000);
+    }
+  }
+
+  stopPolling() {
+    clearInterval(this.reserveTimer);
+    this.reserveTimer = null;
+    super.stopPolling();
+  }
+
+  async checkReserve() {
+    const epoch = this.controlEpoch;
+    const slot = slotStart(Date.now());
+    const plan = this.currentStrategy;
+    const current = () => !this.deleted && !this.controlStopped && this.getCapabilityValue('onoff')
+      && !this.startingControl && !this.pendingSettings && !this.releasePending && !this.ownerRelease
+      && epoch === this.controlEpoch && plan && plan === this.currentStrategy && !plan.invalid
+      && this.lastOptimizationSlot === slot && slotStart(Date.now()) === slot;
+    if (this._updateDeviceDataRunning || !current()) return;
+    this._updateDeviceDataRunning = true;
+    try {
+      if (this.delivery?.charge) {
+        if (this.delivery.reserve) await strategyExecutionService.checkActiveSoc(this, epoch);
+        return;
+      }
+      const battery = this.getDeviceById('rct-power-storage-dc', this.getSetting('battery_device_id'));
+      if (!battery) return;
+      const { value } = await strategyExecutionService.sampleSoc(this, battery);
+      if (!current() || value === null || value > reserve.FLOOR) return;
+      if (value <= reserve.CUTOFF) {
+        if (this.controlledId) await this.releaseOverride(true);
+        return;
+      }
+      if (this.lastBatteryMode === 'CONSTANT'
+        && (value > reserve.REFILL || this.getStoreValue('grid_attempt_until') > Date.now())) return;
+      const inputs = await this.decisionInputs();
+      if (!current() || !inputs?.current() || inputs.battery !== battery) return;
+      await this.executeOptimizationStrategy(slot, { ...inputs, reserveOnly: true });
+    } finally {
+      if (epoch === this.controlEpoch) this._updateDeviceDataRunning = false;
+    }
+  }
+
   async updateDeviceData() {
     const epoch = this.controlEpoch;
     if (this.controlStopped || !this.getCapabilityValue('onoff')) {

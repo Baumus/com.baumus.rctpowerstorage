@@ -399,7 +399,8 @@ class MyDevice extends RCTDevice {
     this.controlCapacities = capacities;
   }
 
-  async readControlSoc() {
+  async readControlSoc(precise = false) {
+    const percent = (fraction) => (precise ? Number((fraction * 100).toFixed(4)) : Math.round(fraction * 100));
     await this.ensureConnection({ throwOnError: true });
     const { conn } = this;
     const read = async (register) => {
@@ -409,13 +410,13 @@ class MyDevice extends RCTDevice {
       return value;
     };
     const first = await read(Identifier.BATTERY_TOWER_1_SOC);
-    if (this._controlTowerCount === 1) return Math.round(first * 100);
+    if (this._controlTowerCount === 1) return percent(first);
     const [a, b] = this.controlCapacities || [this._tower1CapacityKWh, this._tower2CapacityKWh];
     if (this._controlTowerCount !== 2 || !(a > 0 && b > 0) || !Number.isFinite(a + b)) {
       throw new Error('Unknown battery configuration');
     }
     const second = await read(Identifier.BATTERY_TOWER_2_SOC);
-    return Math.round(100 * ((first * a + second * b) / (a + b)));
+    return percent((first * a + second * b) / (a + b));
   }
 
   // Set Inverter to disable battery discharge mode

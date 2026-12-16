@@ -183,6 +183,42 @@ describe('Energy Optimizer tile', function() {
     return jest.useRealTimers();
   });
 
+  test('reserve locks mid-slot, tops up once, and stops on disable', async function() {
+    const {
+      boot, conn, battery, store,
+    } = fixture();
+    const { host, toggle } = await boot();
+    host.decisionInputs = async () => ({
+      current: () => true, soc: 50, capacity: 10, battery,
+    });
+    optimizeStrategyWithLp.mockImplementation(() => ({
+      ...plan(), chargeIntervals: [], dischargeIntervals: [{ index: 0, demandKWh: 1 }],
+    }));
+    await toggle(true);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+    conn.write.mockClear();
+    conn.queryFloat32.mockResolvedValue(0.099);
+    await host.checkReserve();
+    expect(conn.write.mock.calls).toEqual(hold);
+    conn.write.mockClear();
+    conn.queryFloat32.mockResolvedValue(0.089);
+    await host.checkReserve();
+    expect(conn.write.mock.calls).toEqual(charge);
+    expect(host.delivery.budget).toBeCloseTo(0.11);
+    expect(store.get('grid_attempt_until')).toBe(Date.now() + 900000);
+    conn.queryFloat32.mockResolvedValue(0.10);
+    await host.checkReserve();
+    expect(host.delivery).toBeNull();
+    conn.queryFloat32.mockResolvedValue(0.089);
+    conn.write.mockClear();
+    await host.checkReserve();
+    expect(conn.write.mock.calls).toEqual(hold);
+    await toggle(false);
+    conn.write.mockClear();
+    await host.checkReserve();
+    expect(conn.write).not.toHaveBeenCalled();
+  });
+
   test('uninit during startup fences late prices, callbacks and poll creation', async function() {
     const { boot, conn, store } = fixture();
     const { host, listener } = await boot();

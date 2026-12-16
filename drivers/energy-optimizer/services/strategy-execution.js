@@ -2,6 +2,7 @@
 
 const { slotStart } = require('../price-recovery-core');
 
+const reserve = require('./reserve');
 const delivery = require('./slot-delivery');
 const { decideBatteryMode, BATTERY_MODE, canGridCharge } = require('../strategy-execution-core');
 const {
@@ -201,7 +202,7 @@ async function sampleSoc(host, battery) {
   let timer;
   try {
     const value = await Promise.race([
-      battery.readControlSoc(),
+      battery.readControlSoc(true),
       new Promise((resolve) => {
         timer = setTimeout(() => resolve(null), SOC_MAX_AGE_MS);
       }),
@@ -251,6 +252,9 @@ async function checkActiveSoc(host, epoch) {
     return handback(host, epoch, 'Unknown SoC');
   }
   const target = gridTarget(host);
+  if (value <= reserve.CUTOFF || (host.delivery?.reserve && mode === BATTERY_MODE.CHARGE && value >= reserve.FLOOR)) {
+    return handback(host, epoch, 'Reserve boundary reached');
+  }
   if (mode === BATTERY_MODE.CHARGE && !canGridCharge(value, target)) {
     return handback(host, epoch, `Grid target reached or invalid (SoC ${value}%, target ${target}%)`);
   }
@@ -379,11 +383,16 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
     intervalMinutes: INTERVAL_MINUTES,
   });
 
+  if (inputs?.reserveOnly && (decision.mode === BATTERY_MODE.IDLE || currentSocPercent > reserve.FLOOR)) return false;
+  const base = inputs?.reserveOnly ? { mode: BATTERY_MODE.CONSTANT, intervalIndex: decision.intervalIndex } : decision;
+  decision = reserve.protect(base, currentSocPercent, inputs?.capacity, gridTarget(host),
+    host.getStoreValue?.('grid_attempt_until') > Date.now());
+
   // PV kickstart:
   // Some inverter setups won't start PV generation while in CONSTANT.
   // Observe high PV even outside CONSTANT so a later drop can justify recovery.
   const eligible = shouldKickstartPv(host, now, solarProductionW, sunrisePriority.sunriseMinutes);
-  const kickstart = !attempt && decision.mode === BATTERY_MODE.CONSTANT && eligible;
+  const kickstart = !decision.reserve && !attempt && decision.mode === BATTERY_MODE.CONSTANT && eligible;
   if (kickstart) {
     const minutes = getBerlinMinutesSinceMidnight(now);
     const phaseLabel = Number.isFinite(minutes) && minutes > PV_KICKSTART_WINDOW_END_MIN
@@ -456,7 +465,9 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
       }
       const fresh = await sampleSoc(host, batteryDevice);
       if (host.controlStopped || host.deleted || host.controlEpoch !== epoch) return false;
-      if (!valid() || fresh.value === null
+      if (!valid() || fresh.value === null || fresh.value <= reserve.CUTOFF
+        || (decision.mode === BATTERY_MODE.NORMAL && fresh.value <= reserve.FLOOR)
+        || (decision.reserve && decision.mode === BATTERY_MODE.CHARGE && fresh.value > currentSocPercent)
         || (decision.mode === BATTERY_MODE.CHARGE && !canGridCharge(fresh.value, gridTarget(host)))) {
         if (decision.slot && host.delivery === decision.slot) delivery.stop(host);
         return false;
