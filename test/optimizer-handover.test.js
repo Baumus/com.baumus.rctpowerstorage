@@ -137,6 +137,31 @@ function fixture() {
   };
 }
 
+const modes = require('../drivers/rct-power-storage-dc/mode-control');
+
+test.each(['failed', 'cancelled', 'unknown'])('release after %s at first step', async (outcome) => {
+  const { battery, conn } = fixture();
+  for (const [reg, value] of charge) await conn.write(reg, value);
+  conn.write.mockClear();
+  const record = { owner: 'optimizer', expected: ['External', -500, 1] };
+  await battery.setStoreValue('optimizer_override', record);
+  jest.spyOn(conn, 'writeMode').mockResolvedValueOnce({
+    outcome, verified: 0, error: outcome === 'cancelled' ? undefined : new Error('timeout'),
+  });
+  const release = () => modes.release(battery, 'optimizer', () => true);
+  await expect(release()).rejects.toThrow();
+  expect(conn.write).not.toHaveBeenCalled();
+  battery.conn = conn;
+  if (outcome === 'unknown') {
+    await expect(release()).rejects.toThrow(/not confirmed/);
+    expect(conn.write).not.toHaveBeenCalled();
+  } else {
+    expect(battery.getStoreValue('optimizer_override')).toEqual(record);
+    await release();
+    expect(conn.write.mock.calls).toEqual(normal);
+  }
+});
+
 function plan() {
   return {
     chargeIntervals: [{ startsAt: new Date().toISOString() }],

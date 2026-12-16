@@ -91,6 +91,11 @@ async function writeMode(device, values, guard) {
     guard.confirm(values.slice(0, verified));
     return false;
   }
+  // Only these v2 outcomes guarantee no dispatch. A blocked battery
+  // may already have triggered a protective strategy change.
+  if (verified === 0 && (outcome === 'failed' || outcome === 'cancelled')) {
+    await guard?.onNoDispatch?.();
+  }
   const failure = error || new Error(`Mode request ${outcome}`);
   failure.modeResult = { outcome, verified };
   throw failure;
@@ -205,7 +210,15 @@ function release(device, owner, allowWrite, alive = () => true) {
         if (!current()) throw new Error('Release cancelled');
         // Once started, finish a handback across ON/OFF toggles, not teardown.
         const live = () => active() && alive();
-        await device.writeDefaultMode(ordinaryGuard(live));
+        await device.writeDefaultMode({
+          ...ordinaryGuard(live),
+          onNoDispatch: async () => {
+            // Preserve verified ownership only; release re-reads all registers on retry.
+            if (!device.deleted && device.getStoreValue(KEY)?.owner === owner) {
+              await device.setStoreValue(KEY, record);
+            }
+          },
+        });
         if (!live()) throw new Error('Release interrupted');
       }
       if (!active()) throw new Error('Release cancelled');
