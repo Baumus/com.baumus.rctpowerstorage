@@ -488,24 +488,6 @@
             .overview .source { justify-self: end }
             .timeline-item, .status-item { flex-wrap: wrap }
         }
-        #energyChart { margin: .75rem 0 1.25rem }
-        #energyChart figcaption { font-weight: 600; margin-bottom: .75rem }
-        #energyChart .energy-row { margin-block: .9rem }
-        #energyChart .energy-label {
-            display: flex; flex-wrap: wrap; justify-content: space-between;
-            align-items: baseline; gap: .25rem .5rem; margin-bottom: .375rem;
-        }
-        #energyChart .energy-scale {
-            height: .75rem; border-radius: .25rem; overflow: hidden;
-            background: repeating-linear-gradient(to right, transparent 0 calc(25% - 1px),
-                var(--homey-divider, #8886) calc(25% - 1px) 25%), #8882;
-        }
-        #energyChart .energy-fill { height: 100%; background: currentColor; border-radius: inherit }
-        #energyChart .energy-fill.grid { background: #3478d6 }
-        #energyChart .energy-fill.solar { background: #dc940e }
-        #energyChart .energy-fill.mixed {
-            background: repeating-linear-gradient(120deg, #3478d6 0 6px, #dc940e 6px 12px);
-        }
     </style>
 </head>
 <body>
@@ -523,7 +505,6 @@
         <div id="content" hidden>
             <div id="dashboardSummaryContainer"></div>
             <details id="more"><summary id="all"></summary><div id="remainingWindows"></div></details>
-            <figure id="energyChart" hidden></figure>
             <div id="metrics"></div>
             <details><summary id="prices"></summary>
                     <div id="priceChart" class="chart-container">
@@ -708,23 +689,6 @@
             return windows.filter(w => w.end > now);
         }
 
-        function energyChart(windows, day, time, number) {
-            const known = windows.filter(w => Number.isFinite(w.energy) && w.energy > 0);
-            if (!known.length) return '';
-            const peak = Math.max(...known.map(w => w.energy));
-            return `<figcaption>${esc(label('energyChart'))}</figcaption>` + windows.map(w => {
-                const endDay = day(w.start) === day(w.end) ? '' : day(w.end) + ' ';
-                const period = day(w.start) + ' · ' + time(w.start) + '–' + endDay + time(w.end);
-                const width = Number.isFinite(w.energy) && w.energy >= 0 ? 100 * w.energy / peak : null;
-                return `<div class="energy-row">
-                    <div class="energy-label"><small>${esc(period)}</small>
-                        <small>${esc(label(w.source))}</small><b>${esc(number(w.energy, 'kWh'))}</b></div>
-                    ${width === null ? '' : `<div class="energy-scale" aria-hidden="true">
-                        <div class="energy-fill ${w.source}" style="width:${width}%"></div></div>`}
-                </div>`;
-            }).join('');
-        }
-
         function renderDashboardSummary(device, summary) {
             const now = Date.now();
             const state = getOptimizerUiState(device, summary);
@@ -748,9 +712,6 @@
                     <strong>${time(start)}–${overnight ? day(end) + ' ' : ''}${time(end)}</strong></div>
                     <span class="source">${label(source)}</span><b>${number(energy, 'kWh')}</b></div>`;
             };
-            const chart = el('energyChart');
-            chart.innerHTML = energyChart(windows, day, time, number);
-            chart.hidden = !chart.innerHTML;
             const rows = windows.map(row);
             el('more').hidden = rows.length <= 3;
             el('remainingWindows').innerHTML = rows.slice(3).join('');

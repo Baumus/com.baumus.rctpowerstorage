@@ -135,7 +135,6 @@
   },
   "settings_page": {
     "overview": {
-      "energyChart": "Geplante Energie je Ladefenster",
       "locale": "de-DE",
       "heading": "Speicher & Ladeplan",
       "fetched": "Abgerufen",
