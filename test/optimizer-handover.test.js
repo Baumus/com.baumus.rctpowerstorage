@@ -1586,6 +1586,7 @@ describe('Energy Optimizer tile', function() {
   test('unknown startup stays unavailable until defaults and a fresh verified slot', async function() {
     const { boot, conn, values, battery, settings } = fixture();
     const { host, toggle } = await boot();
+    host.setAvailable.mockClear(); // Exclude initial RCTDevice.onInit().
     delete host.setUnavailable;
     host.getAvailable = () => !host.unavailableReason;
     host.homey.clock = { getTimezone: () => 'Europe/Berlin' };

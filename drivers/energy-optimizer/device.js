@@ -317,7 +317,7 @@ class EnergyOptimizerDevice extends RCTDevice {
     }
 
     // Call parent's onInit to start polling (no connection needed)
-    await super.onInit(lifecycle);
+    await super.onInit(lifecycle, { markAvailable: !this.modeUnavailable && !this.configUnavailable && !this.releasePending });
   }
 
   /**
