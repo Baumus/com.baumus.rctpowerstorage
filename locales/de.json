@@ -67,6 +67,7 @@
       "active_discharge": "Die aktuelle Zeit wurde als teuer eingestuft, deshalb wird gespeicherte Energie bevorzugt genutzt.",
       "optimizer_disabled": "Der Optimizer ist deaktiviert. Vorhandene Lade- und Entladepläne werden aktuell nicht angewendet.",
       "waiting_for_later_cheap_slots": "Es gibt günstige Preisfenster später am Tag, daher wird jetzt gewartet.",
+      "invalid_plan": "Ladeplan konnte nicht berechnet werden.",
       "no_economic_window": "Es wurde aktuell kein wirtschaftlich sinnvolles Netzladefenster gefunden."
     },
     "next_action": {

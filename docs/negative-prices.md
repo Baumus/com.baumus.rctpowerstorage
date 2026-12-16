@@ -64,7 +64,7 @@ another solve if the longest previous call plus 10 ms would consume the
 remaining budget. There is **no optimality guarantee** on cutoff.
 
 The device service starts a one-shot Node worker for each recalculation.
-Its independent 500 ms deadline includes worker startup, input transfer,
+Its independent 3000 ms deadline (separate from the 500 ms core budget) includes worker startup, input transfer,
 forecast, LP, validation and result transfer, not device input collection or
 capability writes. Timeout, worker failure or no validated result means no
 plan, not reuse of an old strategy. The parent checks the deadline even on

@@ -317,6 +317,8 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
   }
 
   // LP-only optimization
+  let planningFailure;
+  const solveStarted = Date.now();
   const lpResult = await optimizeStrategyWithLp(
     indexedData,
     {
@@ -346,8 +348,10 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
       batteryHistory: host.batteryHistory || {},
       houseLoadHistory: host.houseLoadHistory || {},
     },
+    (failure) => { planningFailure = failure; },
   );
   if (host.pendingPlan !== request || epoch !== host.controlEpoch || host.deleted) return;
+  host.log(`Planner result: ${JSON.stringify(planningFailure || { elapsedMs: Date.now() - solveStarted, grid: lpResult?.plannedCharging?.gridEnergyKWh, savings: lpResult?.savings })}`);
   if (!lpResult) host._lastStrategyInputHash = null;
 
   if (lpResult) {
@@ -429,6 +433,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
 
   host.currentStrategy = {
     invalid: true,
+    planningFailure,
     chargeIntervals: [],
     chargeDisplayEntries: [],
     dischargeIntervals: [],

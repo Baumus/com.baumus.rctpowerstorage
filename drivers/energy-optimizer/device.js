@@ -577,7 +577,8 @@ class EnergyOptimizerDevice extends RCTDevice {
     await this.releaseOverride(true);
     if (epoch === this.controlEpoch) {
       const missing = tibberPrices.coverage(this)?.complete === false;
-      const reason = missing ? 'status.prices_incomplete' : 'status.no_data';
+      const fallback = this.currentStrategy?.invalid ? 'dashboard.current_reason.invalid_plan' : 'status.no_data';
+      const reason = missing ? 'status.prices_incomplete' : fallback;
       const key = this.releasePending ? 'status.release_pending' : reason;
       await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__(key));
     }

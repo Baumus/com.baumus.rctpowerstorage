@@ -68,6 +68,7 @@
       "active_discharge": "This time was classified as expensive, so stored energy is used first.",
       "optimizer_disabled": "The optimizer is disabled. Existing charge and discharge plans are not currently being applied.",
       "waiting_for_later_cheap_slots": "There are cheaper price windows later in the day, so the optimizer is waiting now.",
+      "invalid_plan": "Unable to calculate the charging plan.",
       "no_economic_window": "No economically useful grid-charging window was found at the moment."
     },
     "next_action": {
