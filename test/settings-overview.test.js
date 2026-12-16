@@ -37,3 +37,39 @@ test('missing energy and source are not silently reported as zero or grid', func
   expect(row.source).toBe('unknown');
   expect(row.energy).toBeNaN();
 });
+
+test('loads the settings bridge in the head and resolves Homey translations', function() {
+  expect(html.split('</head>')[0]).toContain('src="/homey.js" data-origin="settings"');
+  for (const lang of ['en', 'de']) {
+    const dict = JSON.parse(fs.readFileSync(path.join(__dirname, '../locales', lang + '.json'), 'utf8'));
+    for (const [, key] of html.matchAll(/data-i18n="([^"]+)"/g)) {
+      expect(key.split('.').reduce((obj, part) => obj[part], dict)).toBeTruthy();
+    }
+  }
+});
+
+test('callback-only settings bridge allows retry after discovery failure', async function() {
+  const elements = {};
+  const document = {
+    documentElement: {},
+    getElementById(id) {
+      if (!elements[id]) elements[id] = {
+        classList: { toggle: jest.fn() }, setAttribute: jest.fn(), replaceChildren: jest.fn(),
+      };
+      return elements[id];
+    },
+  };
+  const ready = jest.fn();
+  const api = jest.fn().mockImplementationOnce((method, url, body, cb) => cb(new Error('offline')))
+    .mockImplementationOnce((method, url, body, cb) => cb(null, { devices: [] }));
+  vm.runInNewContext(script + '\nonHomeyReady(Homey);', {
+    document, Homey: { api, ready, __: (key) => 'translated:' + key },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(ready).toHaveBeenCalledTimes(1);
+  expect(api).toHaveBeenCalledWith('GET', '/devices', null, expect.any(Function));
+  expect(elements.refreshBtn.disabled).toBe(false);
+  expect(elements.loading.textContent).toContain('overview.failed');
+  await elements.refreshBtn.onclick();
+  expect(elements.loading.textContent).toContain('device_list.empty_detail');
+});

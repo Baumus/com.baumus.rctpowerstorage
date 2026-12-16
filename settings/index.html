@@ -4,18 +4,8 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Energy Optimizer Dashboard</title>
+    <script type="text/javascript" src="/homey.js" data-origin="settings"></script>
     <style>
-        body {
-            margin: 0;
-            padding: 0;
-        }
-        
-        .homey-view {
-            padding: 20px;
-            max-width: 1200px;
-            margin: 0 auto;
-        }
-        
         .status-item {
             display: flex;
             justify-content: space-between;
@@ -389,10 +379,6 @@
         }
 
         @media (max-width: 720px) {
-            .homey-view {
-                padding: 12px;
-            }
-
             .chart-legend {
                 grid-template-columns: 1fr;
             }
@@ -439,10 +425,6 @@
         }
 
         @media (max-width: 480px) {
-            .homey-view {
-                padding: 10px;
-            }
-
             .chart-legend-item {
                 padding: 12px;
             }
@@ -467,77 +449,58 @@
                 min-width: 640px;
             }
         }
-        :root {
-            color-scheme: light dark;
-            --page: #f2f5f8; --surface: #fff; --ink: #14283b; --muted: #506477;
-            --line: #dce4ea; --accent: #006952; --soft: #d9f5e9; --warn: #874808; --amber: #fff1d2;
+        .overview { overflow-wrap: anywhere; font-variant-numeric: tabular-nums }
+        .overview [hidden] { display: none !important }
+        .overview .stamp, .overview .line, .overview .facts {
+            display: flex; justify-content: space-between; flex-wrap: wrap;
+            align-items: baseline; gap: .75rem; margin-block: 1rem;
         }
-        @media (prefers-color-scheme: dark) {
-            :root {
-                --page: #0c1620; --surface: #162635; --ink: #eef5fc; --muted: #afc2d2;
-                --line: #324658; --accent: #88ebc5; --soft: #173f39; --warn: #ffcf84; --amber: #453319;
-            }
+        .overview .hero, #metrics {
+            display: grid; gap: 1rem;
+            grid-template-columns: repeat(auto-fit, minmax(min(19rem, 100%), 1fr));
         }
-        * { box-sizing: border-box }
-        [hidden] { display: none !important }
-        body { background: var(--page); color: var(--ink); font: 15px/1.45 system-ui,sans-serif; font-variant-numeric: tabular-nums }
-        main.homey-view { max-width: 930px; padding: clamp(12px,3vw,28px); overflow-wrap: anywhere }
-        header, .stamp, .line, .facts, #deviceList { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap }
-        h1,h2,p { margin: 0 }
-        h1 { font-size: clamp(19px,4vw,27px); letter-spacing: -.04em }
-        h2 { font-size: 19px; line-height: 1.25; letter-spacing: -.025em }
-        button,summary { font: inherit; font-weight: 600; cursor: pointer; min-height: 44px }
-        button { border-radius: 12px; padding: 8px 13px; font-size: 14px; border: 1px solid var(--line); background: var(--surface); color: var(--ink) }
-        button:disabled { opacity: .7 }
-        :focus-visible { outline: 3px solid #4898ed; outline-offset: 3px }
-        #deviceList { justify-content: flex-start; margin: 12px 0 }
-        #deviceList button { max-width: 100%; overflow-wrap: anywhere }
-        #deviceList [aria-pressed=true], #refreshBtn { background: var(--ink); color: var(--surface) }
-        #deviceList button:only-child { background: none; color: var(--muted); border: none; padding: 0; min-height: 0; cursor: default }
-        .stamp { margin: 10px 0 }
-        small { font-size: 13px; color: var(--muted); display: block }
-        .state,.source { font-size: 13px; font-weight: 650; color: var(--ink); background: var(--page); padding: 5px 10px; border-radius: 9px }
-        .active.state,.solar .source { color: var(--accent); background: var(--soft) }
-        .off,.notice,#loading:not(:empty),.grid .source { color: var(--warn); background: var(--amber) }
-        .notice,#loading:not(:empty) { padding: 12px; margin-bottom: 12px; border-radius: 10px }
-        .hero,#metrics { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px }
-        .hero>div,.schedule,details,#metrics>div { border: 1px solid var(--line); background: var(--surface); border-radius: 18px; padding: clamp(15px,3vw,24px) }
-        .hero .battery { background: linear-gradient(125deg,#102c41,#0d484b); color: #fff; border: none; display: flex; flex-direction: column; justify-content: center }
-        .battery small { color: #c3dedf }
-        .level { font-size: clamp(42px,8vw,60px); font-weight: 650; letter-spacing: -.055em; line-height: 1.25 }
-        .track { height: 12px; border-radius: 9px; background: #ffffff30; position: relative; margin: 12px 0 20px }
-        .track div { background: #63eac0; height: 100%; border-radius: inherit }
-        .track i { position: absolute; background: white; top: -4px; height: 20px; width: 3px; border-radius: 4px }
-        .facts strong,.slot strong,.action strong { display: block; margin-top: 3px }
-        .action h2 { margin: 4px 0 }
-        p { font-size: 14px; color: var(--muted); margin: 5px 0 16px }
-        .action p:last-child { margin-bottom: 0 }
-        .schedule, details,#metrics { margin-top: 14px }
-        .line { margin-bottom: 14px }
-        .slot { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto minmax(95px,22%); gap: 8px; border-top: 1px solid var(--line); padding: 12px 0 }
-        .slot b { text-align: right }
-        .slot strong { font-size: 17px }
-        #metrics strong { display: block; font-size: 24px; margin: 4px 0 }
-        details { padding-block: 6px }
-        summary { padding: 12px 0 }
-        .chart-container { background: var(--page) }
-        .chart-legend-title,.chart-legend-detail,.info-label,.info-value,.planner-section-note,.no-data,.timeline-price,.status-value { color: var(--ink) }
-        .info-grid { grid-template-columns: repeat(auto-fit,minmax(min(130px,100%),1fr)) }
+        .overview .battery, .overview .action, #metrics > div {
+            padding: 1rem; border-radius: .75rem;
+            background: var(--homey-background-highlight, transparent);
+            border: 1px solid var(--homey-divider, currentColor);
+        }
+        .overview .level { font-size: 2rem; font-weight: 600; margin-block: .5rem }
+        .overview progress { width: 100%; accent-color: var(--homey-text-highlight, auto) }
+        .overview .facts { margin-bottom: 0 }
+        .overview strong { display: block; margin-top: .25rem }
+        .overview .notice, #loading:not(:empty) {
+            margin-block: 1rem; border-inline-start: .2rem solid; padding-inline-start: .75rem;
+        }
+        .overview .state, .overview summary { font-weight: 600 }
+        .overview summary { cursor: pointer; padding-block: .875rem }
+        .overview h2 { font-size: 1.125rem; margin-block: .4rem }
+        .overview .slot {
+            display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+            align-items: center; gap: .5rem 1rem; padding-block: .75rem;
+            border-top: 1px solid var(--homey-divider, currentColor);
+        }
+        .overview .slot b { text-align: end }
+        #metrics { margin-block: 1rem }
+        #metrics strong { font-size: 1.25rem }
         @media (max-width: 650px) {
-            .hero,#metrics { grid-template-columns: 1fr; gap: 10px }
-            .slot { grid-template-columns: 1fr auto }
-            .slot>div { grid-row: span 2 }
-            .source { justify-self: end; padding: 2px 8px }
-            .facts strong { font-size: 14px }
-            .timeline-item,.status-item { flex-wrap: wrap }
-            #refreshBtn { font-size: 13px; padding-inline: 9px }
+            .overview .slot { grid-template-columns: 1fr auto }
+            .overview .slot > div { grid-row: span 2 }
+            .overview .source { justify-self: end }
+            .timeline-item, .status-item { flex-wrap: wrap }
         }
     </style>
 </head>
 <body>
-    <main class="homey-view">
-        <header><h1 id="heading"></h1><button id="refreshBtn" type="button"></button></header>
-        <div id="deviceList" role="group"></div>
+    <main class="overview">
+        <header class="homey-header">
+            <h1 class="homey-title" id="heading" data-i18n="settings_page.overview.heading"></h1>
+            <p class="homey-subtitle" id="deviceName" hidden></p>
+        </header>
+        <div class="homey-form-group" id="picker" hidden>
+            <label class="homey-form-label" for="deviceList" data-i18n="settings_page.overview.optimizer"></label>
+            <select class="homey-form-select" id="deviceList"></select>
+        </div>
+        <button class="homey-button-secondary-shadow" id="refreshBtn" type="button"></button>
         <div id="loading" role="status"></div>
         <div id="content" hidden>
             <div id="dashboardSummaryContainer"></div>
@@ -602,52 +565,66 @@
         let request = 0;
         let locale;
 
-        function onHomeyReady(homey) {
-            homeyInstance = homey;
+        function getData(path) {
+            return new Promise((resolve, reject) => {
+                homeyInstance.api('GET', path, null, (err, result) => {
+                    if (err) reject(err);
+                    else resolve(result);
+                });
+            });
+        }
+
+        function setLoading(busy, retry = false) {
+            const button = el('refreshBtn');
+            button.disabled = busy;
+            button.classList.toggle('is-loading', busy);
+            button.classList.toggle('is-disabled', busy);
+            button.setAttribute('aria-busy', String(busy));
+            button.textContent = retry ? label('retry') :
+                t(busy ? 'settings_page.buttons.loading' : 'settings_page.buttons.refresh');
+        }
+
+        function onHomeyReady(Homey) {
+            homeyInstance = Homey;
             locale = label('locale');
             document.documentElement.lang = locale;
             document.title = label('heading');
             for (const id of ['heading', 'prices', 'details', 'all']) el(id).textContent = label(id);
-            el('deviceList').setAttribute('aria-label', label('optimizer'));
-            el('refreshBtn').onclick = () => selectedDeviceId ? loadOptimizerData() : loadDeviceList(homey);
-            homey.ready();
-            loadDeviceList(homey);
+            el('deviceList').onchange = event => selectDevice(event.target.value);
+            el('refreshBtn').onclick = () => selectedDeviceId ? loadOptimizerData() : loadDeviceList();
+            Homey.ready();
+            loadDeviceList();
         }
 
-        async function loadDeviceList(homey) {
-            el('refreshBtn').disabled = true;
-            el('refreshBtn').textContent = t('settings_page.buttons.loading');
+        async function loadDeviceList() {
+            setLoading(true);
             try {
-                const result = await homey.api('GET', '/devices');
+                const result = await getData('/devices');
                 const devices = result.devices.filter(d => d.driverId === 'energy-optimizer');
                 el('deviceList').replaceChildren();
                 if (!devices.length) {
                     el('loading').textContent = t('settings_page.device_list.empty_detail');
                     return;
                 }
+                el('picker').hidden = devices.length < 2;
+                el('deviceName').hidden = devices.length !== 1;
+                el('deviceName').textContent = devices[0].name;
                 for (const device of devices) {
-                    const button = document.createElement('button');
-                    button.textContent = device.name;
-                    button.dataset.id = device.id;
-                    button.onclick = () => selectDevice(device.id);
-                    el('deviceList').appendChild(button);
+                    const option = document.createElement('option');
+                    option.value = device.id;
+                    option.textContent = device.name;
+                    el('deviceList').appendChild(option);
                 }
                 selectDevice(devices[0].id);
             } catch {
                 el('loading').textContent = label('failed');
             } finally {
-                if (!selectedDeviceId) {
-                    el('refreshBtn').disabled = false;
-                    el('refreshBtn').textContent = label('retry');
-                }
+                if (!selectedDeviceId) setLoading(false, true);
             }
         }
 
         function selectDevice(id) {
             selectedDeviceId = id;
-            for (const button of el('deviceList').children) {
-                button.setAttribute('aria-pressed', String(button.dataset.id === String(id)));
-            }
             el('content').hidden = true;
             document.querySelectorAll('details').forEach(section => { section.open = false; });
             clearInterval(autoRefreshInterval);
@@ -660,15 +637,13 @@
         async function loadOptimizerData() {
             const ticket = ++request;
             const path = '/device/' + encodeURIComponent(selectedDeviceId);
-            const refresh = el('refreshBtn');
-            refresh.disabled = true;
-            refresh.textContent = t('settings_page.buttons.loading');
+            setLoading(true);
             if (el('content').hidden) el('loading').textContent = t('settings_page.loading');
             try {
-                const { device } = await homeyInstance.api('GET', path);
+                const { device } = await getData(path);
                 if (ticket !== request) return;
                 if (!device) throw new Error('Missing device');
-                const result = await homeyInstance.api('GET', path + '/strategy').catch(() => null);
+                const result = await getData(path + '/strategy').catch(() => null);
                 if (ticket !== request) return;
                 strategy = result?.strategy || {};
                 dashboardSummary = result?.dashboardSummary;
@@ -683,8 +658,7 @@
                 if (ticket === request) el('loading').textContent = label(el('content').hidden ? 'failed' : 'stale');
             } finally {
                 if (ticket === request) {
-                    refresh.disabled = false;
-                    refresh.textContent = t('settings_page.buttons.refresh');
+                    setLoading(false);
                 }
             }
         }
@@ -755,8 +729,7 @@
                     <div class="battery">
                         <small>${label('level')}</small>
                         <div class="level">${number(level, '%', 1)}</div>
-                        <div class="track" aria-hidden="true"><div style="width:${level ?? 0}%"></div>
-                            ${target !== null ? `<i style="left:${target}%"></i>` : ''}</div>
+                        ${level === null ? '' : `<progress aria-label="${esc(label('level'))}" value="${level}" max="100"></progress>`}
                         <div class="facts">${metric('stored', number(bat.storedKWh, 'kWh'))}
                             ${metric('target', number(target, '%', 1))}
                             ${metric('remaining', number(bat.availableCapacityToTarget, 'kWh'))}</div>
@@ -1468,6 +1441,5 @@
             container.innerHTML = html;
         }
     </script>
-    <script src="/homey.js" data-origin="settings"></script>
 </body>
 </html>
