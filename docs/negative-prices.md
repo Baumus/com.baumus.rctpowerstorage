@@ -59,7 +59,9 @@ charge request. Unknown SoC or no plan requires handback (NORMAL).
 At most eight LP calls including the root and batch child, depth first.
 The synchronous core checks a monotonic 500 ms budget between calls.
 A single synchronous solve cannot be interrupted there; direct CLI timings
-can therefore exceed 500 ms. Once a feasible plan exists, avoid starting
+can therefore exceed 500 ms. This budget limits starting new calls, not
+acceptance of the in-flight result. It still needs conflict checks and PV
+replay, and must reach the parent before the worker deadline. Once a feasible plan exists, avoid starting
 another solve if the longest previous call plus 10 ms would consume the
 remaining budget. There is **no optimality guarantee** on cutoff.
 

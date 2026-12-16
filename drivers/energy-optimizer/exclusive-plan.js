@@ -92,7 +92,8 @@ function solveExclusive(model, slots, efficiency, options, start) {
   const { lpSolver, maxSolves = MAX_SOLVES } = options;
   const pending = [model.constraints];
   let best = null;
-  const deadline = Math.min(start + BUDGET_MS, options.deadline ?? Infinity);
+  const hardDeadline = options.deadline ?? Infinity;
+  const deadline = Math.min(start + BUDGET_MS, hardDeadline);
   let longest = 0;
   for (let n = 0; pending.length && n < Math.min(MAX_SOLVES, maxSolves); n += 1) {
     const before = performance.now();
@@ -102,7 +103,9 @@ function solveExclusive(model, slots, efficiency, options, start) {
     const result = lpSolver.Solve({ ...model, constraints });
     const candidate = inspect(result, constraints, slots, efficiency, tariff);
     longest = Math.max(longest, performance.now() - before);
-    if (!candidate || performance.now() >= deadline) continue;
+    // A synchronous solve can overrun the search budget. Still validate its
+    // result, but never start another solve past the budget or outlive the worker.
+    if (!candidate || performance.now() >= hardDeadline) continue;
 
     const { conflicts, cost } = candidate;
     if (!conflicts.length) {
