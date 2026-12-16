@@ -187,5 +187,17 @@
   },
   "4.5.0": {
     "en": "feat: Add battery tower count and capacity labels to device and driver configuration"
+  },
+  "4.5.3": {
+    "en": "Allow more time for optimizer startup and distinguish failed calculations from uneconomic charging windows.",
+    "de": "Mehr Zeit für den Start des Optimierers. Fehlgeschlagene Berechnungen werden getrennt von unwirtschaftlichen Ladefenstern angezeigt."
+  },
+  "4.5.4": {
+    "en": "Keep valid charging plans when a running calculation exceeds the search budget.",
+    "de": "Gültige Ladepläne bleiben erhalten, wenn eine laufende Berechnung das Suchzeitbudget überschreitet."
+  },
+  "4.5.5": {
+    "en": "Restore the bundled inverter and planning libraries so devices can load after an update.",
+    "de": "Wechselrichter- und Planungsbibliotheken sind wieder enthalten, damit die Geräte nach einem Update starten können."
   }
 }

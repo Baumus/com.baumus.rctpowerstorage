@@ -7,9 +7,19 @@ This repo uses Jest to test the extracted (mostly pure) energy-optimizer logic a
 Prerequisite: Node.js `>=22.0.0` (see `package.json`).
 
 ```bash
+git submodule update --init --recursive
 npm install
 npm test
 ```
+
+## Homey package gate
+
+Initialize both pinned submodules **in each new worktree** before building.
+Run `node tools/check-runtime.js` before using the Homey CLI directly (it may
+skip npm's prebuild), then run `npm run verify:homey` against the fresh
+`.homeybuild` before distributing it. Stop if either check fails. Empty
+submodule directories can pass manifest validation while physical drivers
+cannot load and the planner has no solver.
 
 Common commands:
 
