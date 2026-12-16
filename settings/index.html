@@ -16,75 +16,6 @@
             margin: 0 auto;
         }
         
-        .device-selector {
-            margin-bottom: 30px;
-            padding: 20px;
-            background: var(--homey-background-highlight);
-            border-radius: 8px;
-        }
-        
-        .device-selector h2 {
-            margin-top: 0;
-            font-size: 18px;
-            font-weight: 600;
-            margin-bottom: 15px;
-        }
-        
-        .device-button {
-            display: block;
-            width: 100%;
-            padding: 16px;
-            margin-bottom: 12px;
-            background: var(--homey-background);
-            border: 2px solid var(--homey-divider);
-            border-radius: 8px;
-            cursor: pointer;
-            text-align: left;
-            transition: all 0.2s;
-        }
-        
-        .device-button:hover {
-            border-color: var(--homey-text-highlight);
-            background: var(--homey-background-highlight);
-        }
-        
-        .device-button.active {
-            border-color: var(--homey-text-highlight);
-            background: var(--homey-background-highlight);
-        }
-        
-        .device-name {
-            font-weight: 600;
-            font-size: 16px;
-            color: var(--homey-text);
-            margin-bottom: 4px;
-        }
-        
-        .device-status {
-            font-size: 13px;
-            color: var(--homey-text-secondary);
-        }
-        
-        .homey-card {
-            margin-bottom: 20px;
-            padding: 20px;
-            background: var(--homey-background);
-            border-radius: 8px;
-            border: 1px solid var(--homey-divider);
-        }
-        
-        .homey-card h2 {
-            margin-top: 0;
-            font-size: 18px;
-            font-weight: 600;
-            margin-bottom: 15px;
-        }
-        
-        .status-grid {
-            display: grid;
-            gap: 12px;
-        }
-        
         .status-item {
             display: flex;
             justify-content: space-between;
@@ -139,77 +70,6 @@
             letter-spacing: 0.5px;
         }
 
-        .summary-hero {
-            padding: 16px;
-            border-radius: 10px;
-            background: linear-gradient(135deg, rgba(0, 160, 255, 0.12), rgba(255, 215, 0, 0.10));
-            border: 1px solid rgba(0, 160, 255, 0.2);
-            margin-bottom: 16px;
-        }
-
-        .summary-hero.positive {
-            border-color: rgba(0, 160, 255, 0.35);
-        }
-
-        .summary-hero.neutral {
-            border-color: rgba(128, 128, 128, 0.35);
-        }
-
-        .summary-eyebrow {
-            font-size: 11px;
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
-            color: var(--homey-text-secondary);
-            margin-bottom: 8px;
-        }
-
-        .summary-title {
-            font-size: 22px;
-            font-weight: 700;
-            color: var(--homey-text);
-            margin-bottom: 8px;
-            line-height: 1.2;
-        }
-
-        .summary-detail {
-            color: var(--homey-text-secondary);
-            line-height: 1.5;
-        }
-
-        .summary-grid {
-            display: grid;
-            gap: 12px;
-            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-        }
-
-        .summary-panel {
-            padding: 14px;
-            background: var(--homey-background-highlight);
-            border-radius: 8px;
-        }
-
-        .summary-panel-label {
-            font-size: 11px;
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
-            color: var(--homey-text-secondary);
-            margin-bottom: 6px;
-        }
-
-        .summary-panel-value {
-            font-size: 15px;
-            font-weight: 600;
-            color: var(--homey-text);
-            margin-bottom: 4px;
-            line-height: 1.4;
-        }
-
-        .summary-panel-subtext {
-            font-size: 13px;
-            color: var(--homey-text-secondary);
-            line-height: 1.45;
-        }
-        
         .timeline {
             margin-top: 12px;
         }
@@ -442,44 +302,6 @@
             opacity: 1;
         }
         
-        .homey-button {
-            width: 100%;
-            padding: 12px;
-            margin-top: 12px;
-            background: var(--homey-text-highlight);
-            color: white;
-            border: none;
-            border-radius: 8px;
-            font-weight: 600;
-            font-size: 14px;
-            cursor: pointer;
-            transition: opacity 0.2s;
-        }
-        
-        .homey-button:hover {
-            opacity: 0.8;
-        }
-        
-        .homey-button:disabled {
-            opacity: 0.4;
-            cursor: not-allowed;
-        }
-        
-        .loading {
-            text-align: center;
-            padding: 40px 20px;
-            color: var(--homey-text-secondary);
-        }
-        
-        .error {
-            background: rgba(255, 68, 68, 0.1);
-            color: #ff4444;
-            padding: 16px;
-            border-radius: 8px;
-            border-left: 4px solid #ff4444;
-            margin-top: 12px;
-        }
-        
         .no-data {
             text-align: center;
             padding: 24px;
@@ -571,21 +393,6 @@
                 padding: 12px;
             }
 
-            .device-selector,
-            .homey-card {
-                padding: 16px;
-                margin-bottom: 16px;
-            }
-
-            .device-button {
-                padding: 14px;
-            }
-
-            .summary-title {
-                font-size: 20px;
-            }
-
-            .summary-grid,
             .chart-legend {
                 grid-template-columns: 1fr;
             }
@@ -636,23 +443,6 @@
                 padding: 10px;
             }
 
-            .device-selector,
-            .homey-card {
-                padding: 14px;
-                border-radius: 10px;
-            }
-
-            .homey-card h2,
-            .device-selector h2 {
-                font-size: 16px;
-            }
-
-            .summary-title {
-                font-size: 18px;
-            }
-
-            .summary-panel,
-            .info-item,
             .chart-legend-item {
                 padding: 12px;
             }
@@ -677,35 +467,83 @@
                 min-width: 640px;
             }
         }
+        :root {
+            color-scheme: light dark;
+            --page: #f2f5f8; --surface: #fff; --ink: #14283b; --muted: #506477;
+            --line: #dce4ea; --accent: #006952; --soft: #d9f5e9; --warn: #874808; --amber: #fff1d2;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                --page: #0c1620; --surface: #162635; --ink: #eef5fc; --muted: #afc2d2;
+                --line: #324658; --accent: #88ebc5; --soft: #173f39; --warn: #ffcf84; --amber: #453319;
+            }
+        }
+        * { box-sizing: border-box }
+        [hidden] { display: none !important }
+        body { background: var(--page); color: var(--ink); font: 15px/1.45 system-ui,sans-serif; font-variant-numeric: tabular-nums }
+        main.homey-view { max-width: 930px; padding: clamp(12px,3vw,28px); overflow-wrap: anywhere }
+        header, .stamp, .line, .facts, #deviceList { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap }
+        h1,h2,p { margin: 0 }
+        h1 { font-size: clamp(19px,4vw,27px); letter-spacing: -.04em }
+        h2 { font-size: 19px; line-height: 1.25; letter-spacing: -.025em }
+        button,summary { font: inherit; font-weight: 600; cursor: pointer; min-height: 44px }
+        button { border-radius: 12px; padding: 8px 13px; font-size: 14px; border: 1px solid var(--line); background: var(--surface); color: var(--ink) }
+        button:disabled { opacity: .7 }
+        :focus-visible { outline: 3px solid #4898ed; outline-offset: 3px }
+        #deviceList { justify-content: flex-start; margin: 12px 0 }
+        #deviceList button { max-width: 100%; overflow-wrap: anywhere }
+        #deviceList [aria-pressed=true], #refreshBtn { background: var(--ink); color: var(--surface) }
+        #deviceList button:only-child { background: none; color: var(--muted); border: none; padding: 0; min-height: 0; cursor: default }
+        .stamp { margin: 10px 0 }
+        small { font-size: 13px; color: var(--muted); display: block }
+        .state,.source { font-size: 13px; font-weight: 650; color: var(--ink); background: var(--page); padding: 5px 10px; border-radius: 9px }
+        .active.state,.solar .source { color: var(--accent); background: var(--soft) }
+        .off,.notice,#loading:not(:empty),.grid .source { color: var(--warn); background: var(--amber) }
+        .notice,#loading:not(:empty) { padding: 12px; margin-bottom: 12px; border-radius: 10px }
+        .hero,#metrics { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px }
+        .hero>div,.schedule,details,#metrics>div { border: 1px solid var(--line); background: var(--surface); border-radius: 18px; padding: clamp(15px,3vw,24px) }
+        .hero .battery { background: linear-gradient(125deg,#102c41,#0d484b); color: #fff; border: none; display: flex; flex-direction: column; justify-content: center }
+        .battery small { color: #c3dedf }
+        .level { font-size: clamp(42px,8vw,60px); font-weight: 650; letter-spacing: -.055em; line-height: 1.25 }
+        .track { height: 12px; border-radius: 9px; background: #ffffff30; position: relative; margin: 12px 0 20px }
+        .track div { background: #63eac0; height: 100%; border-radius: inherit }
+        .track i { position: absolute; background: white; top: -4px; height: 20px; width: 3px; border-radius: 4px }
+        .facts strong,.slot strong,.action strong { display: block; margin-top: 3px }
+        .action h2 { margin: 4px 0 }
+        p { font-size: 14px; color: var(--muted); margin: 5px 0 16px }
+        .action p:last-child { margin-bottom: 0 }
+        .schedule, details,#metrics { margin-top: 14px }
+        .line { margin-bottom: 14px }
+        .slot { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto minmax(95px,22%); gap: 8px; border-top: 1px solid var(--line); padding: 12px 0 }
+        .slot b { text-align: right }
+        .slot strong { font-size: 17px }
+        #metrics strong { display: block; font-size: 24px; margin: 4px 0 }
+        details { padding-block: 6px }
+        summary { padding: 12px 0 }
+        .chart-container { background: var(--page) }
+        .chart-legend-title,.chart-legend-detail,.info-label,.info-value,.planner-section-note,.no-data,.timeline-price,.status-value { color: var(--ink) }
+        .info-grid { grid-template-columns: repeat(auto-fit,minmax(min(130px,100%),1fr)) }
+        @media (max-width: 650px) {
+            .hero,#metrics { grid-template-columns: 1fr; gap: 10px }
+            .slot { grid-template-columns: 1fr auto }
+            .slot>div { grid-row: span 2 }
+            .source { justify-self: end; padding: 2px 8px }
+            .facts strong { font-size: 14px }
+            .timeline-item,.status-item { flex-wrap: wrap }
+            #refreshBtn { font-size: 13px; padding-inline: 9px }
+        }
     </style>
 </head>
 <body>
-    <div class="homey-view">
-        <div class="device-selector">
-            <h2 id="deviceSelectorTitle">Energy Optimizer Devices</h2>
-            <div id="deviceList"></div>
-        </div>
-        
-        <div id="selectedDeviceContainer" hidden>
-            <div id="loading" class="loading">Loading optimizer data...</div>
-            
-            <div id="content" hidden>
-                <!-- Dashboard Summary -->
-                <div class="homey-card">
-                    <h2 id="dashboardSummaryTitle">Dashboard Summary</h2>
-                    <div id="dashboardSummaryContainer"></div>
-                    <button id="refreshBtn" class="homey-button">Refresh Data</button>
-                </div>
-                
-                <!-- Statistics -->
-                <div class="homey-card">
-                    <h2 id="technicalDetailsTitle">Technical Details</h2>
-                    <div id="statsContainer"></div>
-                </div>
-                
-                <!-- Price Chart -->
-                <div class="homey-card">
-                    <h2 id="priceChartTitle">Price Chart (Available Data)</h2>
+    <main class="homey-view">
+        <header><h1 id="heading"></h1><button id="refreshBtn" type="button"></button></header>
+        <div id="deviceList" role="group"></div>
+        <div id="loading" role="status"></div>
+        <div id="content" hidden>
+            <div id="dashboardSummaryContainer"></div>
+            <details id="more"><summary id="all"></summary><div id="remainingWindows"></div></details>
+            <div id="metrics"></div>
+            <details><summary id="prices"></summary>
                     <div id="priceChart" class="chart-container">
                         <div class="chart-wrapper">
                             <div class="chart-y-axis" id="chartYAxis"></div>
@@ -716,17 +554,13 @@
                         </div>
                     </div>
                     <div id="chartLegend" class="chart-legend"></div>
-                </div>
-                
-                <!-- Optimization Plan -->
-                <div class="homey-card">
-                    <h2 id="optimizationPlanTitle">Optimization Plan</h2>
-                    <div id="timelineContainer"></div>
-                </div>
-            </div>
+            </details>
+            <details><summary id="details"></summary>
+                <div id="statsContainer"></div>
+                <div id="timelineContainer"></div>
+            </details>
         </div>
-    </div>
-    
+    </main>
     <script>
         let selectedDeviceId = null;
         let strategy;
@@ -761,313 +595,196 @@
             });
         }
 
-        function applyStaticTranslations() {
-            document.title = t('settings_page.meta.title', 'Energy Optimizer Dashboard');
-            document.getElementById('deviceSelectorTitle').textContent = t('settings_page.device_selector.title', 'Energy Optimizer Devices');
-            document.getElementById('loading').textContent = t('settings_page.loading', 'Loading optimizer data...');
-            document.getElementById('dashboardSummaryTitle').textContent = t('settings_page.sections.dashboard_summary', 'Dashboard Summary');
-            document.getElementById('technicalDetailsTitle').textContent = t('settings_page.sections.technical_details', 'Technical Details');
-            document.getElementById('priceChartTitle').textContent = t('settings_page.sections.price_chart', 'Price Chart (Available Data)');
-            document.getElementById('optimizationPlanTitle').textContent = t('settings_page.sections.optimization_plan', 'Optimization Plan');
-            document.getElementById('refreshBtn').textContent = t('settings_page.buttons.refresh', 'Refresh Data');
-        }
-        
+        const el = id => document.getElementById(id);
+        const label = key => t('settings_page.overview.' + key);
+        const esc = value => String(value ?? '').replace(/[&<>"']/g, ch =>
+            ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+        let request = 0;
+        let locale;
+
         function onHomeyReady(homey) {
             homeyInstance = homey;
-            applyStaticTranslations();
+            locale = label('locale');
+            document.documentElement.lang = locale;
+            document.title = label('heading');
+            for (const id of ['heading', 'prices', 'details', 'all']) el(id).textContent = label(id);
+            el('deviceList').setAttribute('aria-label', label('optimizer'));
+            el('refreshBtn').onclick = () => selectedDeviceId ? loadOptimizerData() : loadDeviceList(homey);
             homey.ready();
-            
             loadDeviceList(homey);
         }
-        
+
         async function loadDeviceList(homey) {
+            el('refreshBtn').disabled = true;
+            el('refreshBtn').textContent = t('settings_page.buttons.loading');
             try {
-                // Get devices via API instead of homey.getDevices()
                 const result = await homey.api('GET', '/devices');
-                
-                // Filter for energy-optimizer devices
-                const optimizerDevices = result.devices.filter(d => 
-                    d.driverId === 'energy-optimizer'
-                );
-                
-                const deviceList = document.getElementById('deviceList');
-                
-                if (optimizerDevices.length === 0) {
-                    deviceList.innerHTML = `
-                        <div class="empty-state">
-                            <h3>${t('settings_page.device_list.empty_title', 'No Energy Optimizer devices found')}</h3>
-                            <p>${t('settings_page.device_list.empty_detail', 'Add an Energy Optimizer device to view its optimization data.')}</p>
-                        </div>
-                    `;
+                const devices = result.devices.filter(d => d.driverId === 'energy-optimizer');
+                el('deviceList').replaceChildren();
+                if (!devices.length) {
+                    el('loading').textContent = t('settings_page.device_list.empty_detail');
                     return;
                 }
-                
-                deviceList.innerHTML = optimizerDevices.map(device => `
-                    <button class="device-button" data-device-id="${device.id}">
-                        <div class="device-name">${device.name}</div>
-                        <div class="device-status">
-                            ${device.status || t('settings_page.device_list.status_unknown', 'Unknown')}
-                        </div>
-                    </button>
-                `).join('');
-                
-                // Add click handlers
-                document.querySelectorAll('.device-button').forEach(btn => {
-                    btn.addEventListener('click', () => {
-                        const deviceId = btn.getAttribute('data-device-id');
-                        selectDevice(deviceId);
-                        
-                        // Update active state
-                        document.querySelectorAll('.device-button').forEach(b => 
-                            b.classList.remove('active')
-                        );
-                        btn.classList.add('active');
-                    });
-                });
-                
-                // Auto-select first device
-                if (optimizerDevices.length > 0) {
-                    selectDevice(optimizerDevices[0].id);
-                    document.querySelector('.device-button').classList.add('active');
+                for (const device of devices) {
+                    const button = document.createElement('button');
+                    button.textContent = device.name;
+                    button.dataset.id = device.id;
+                    button.onclick = () => selectDevice(device.id);
+                    el('deviceList').appendChild(button);
                 }
-                
-            } catch (error) {
-                console.error('Error loading devices:', error);
-                document.getElementById('deviceList').innerHTML = `
-                    <div class="error">${formatText('settings_page.errors.loading_devices', { message: error.message }, 'Error loading devices: {message}')}</div>
-                `;
+                selectDevice(devices[0].id);
+            } catch {
+                el('loading').textContent = label('failed');
+            } finally {
+                if (!selectedDeviceId) {
+                    el('refreshBtn').disabled = false;
+                    el('refreshBtn').textContent = label('retry');
+                }
             }
         }
-        
-        function selectDevice(deviceId) {
-            selectedDeviceId = deviceId;
-            document.getElementById('selectedDeviceContainer').hidden = false;
-            
-            // Clear any existing auto-refresh
-            if (autoRefreshInterval) {
-                clearInterval(autoRefreshInterval);
+
+        function selectDevice(id) {
+            selectedDeviceId = id;
+            for (const button of el('deviceList').children) {
+                button.setAttribute('aria-pressed', String(button.dataset.id === String(id)));
             }
-            
-            // Load data immediately
+            el('content').hidden = true;
+            document.querySelectorAll('details').forEach(section => { section.open = false; });
+            clearInterval(autoRefreshInterval);
             loadOptimizerData();
-            
-            // Setup auto-refresh every 60 seconds to catch battery SoC updates
             autoRefreshInterval = setInterval(() => {
-                console.log('Auto-refreshing optimizer data...');
-                loadOptimizerData();
-            }, 60 * 1000); // Refresh every 60 seconds
-            
-            // Setup refresh button
-            const refreshBtn = document.getElementById('refreshBtn');
-            refreshBtn.onclick = () => loadOptimizerData();
+                if (!document.hidden && !el('refreshBtn').disabled) loadOptimizerData();
+            }, 60000);
         }
-        
+
         async function loadOptimizerData() {
-            const refreshBtn = document.getElementById('refreshBtn');
-            if (refreshBtn) {
-                refreshBtn.disabled = true;
-                refreshBtn.textContent = t('settings_page.buttons.loading', 'Loading...');
-            }
-            
-            document.getElementById('loading').textContent = t('settings_page.loading', 'Loading optimizer data...');
-            document.getElementById('loading').hidden = false;
-            document.getElementById('content').hidden = true;
-            
+            const ticket = ++request;
+            const path = '/device/' + encodeURIComponent(selectedDeviceId);
+            const refresh = el('refreshBtn');
+            refresh.disabled = true;
+            refresh.textContent = t('settings_page.buttons.loading');
+            if (el('content').hidden) el('loading').textContent = t('settings_page.loading');
             try {
-                // Get device data via API
-                const deviceResult = await homeyInstance.api('GET', `/device/${selectedDeviceId}`);
-                const device = deviceResult.device;
-                
-                if (!device) {
-                    throw new Error(t('settings_page.errors.device_not_found', 'Device not found'));
-                }
-                
-                // Get strategy data from API
-                try {
-                    const result = await homeyInstance.api('GET', `/device/${selectedDeviceId}/strategy`);
-                    console.log('Strategy result:', result);
-                    strategy = result.strategy || {};
-                    dashboardSummary = result.dashboardSummary || null;
-                    priceCache = result.priceCache || [];
-                    console.log('Price cache length:', priceCache.length);
-                    console.log('Strategy:', strategy);
-                } catch (apiError) {
-                    console.log('Strategy API not available, using limited data', apiError);
-                    strategy = {};
-                    dashboardSummary = null;
-                    priceCache = [];
-                }
-                
-                // Render all sections
+                const { device } = await homeyInstance.api('GET', path);
+                if (ticket !== request) return;
+                if (!device) throw new Error('Missing device');
+                const result = await homeyInstance.api('GET', path + '/strategy').catch(() => null);
+                if (ticket !== request) return;
+                strategy = result?.strategy || {};
+                dashboardSummary = result?.dashboardSummary;
+                priceCache = (result?.priceCache || []).filter(p => Number.isFinite(p?.total));
                 renderDashboardSummary(device, dashboardSummary);
                 renderStats(strategy, dashboardSummary);
                 renderPriceChart(strategy, priceCache, dashboardSummary, device);
                 renderTimeline(strategy, dashboardSummary, device);
-                
-                // Show content
-                document.getElementById('loading').hidden = true;
-                document.getElementById('content').hidden = false;
-                
-            } catch (error) {
-                console.error('Error loading data:', error);
-                document.getElementById('loading').hidden = false;
-                document.getElementById('content').hidden = true;
-                document.getElementById('loading').innerHTML = `
-                    <div class="error">
-                        ${formatText('settings_page.errors.loading_data', { message: error.message }, 'Error loading optimizer data: {message}')}
-                    </div>
-                `;
+                el('loading').textContent = result ? '' : label('failed');
+                el('content').hidden = false;
+            } catch {
+                if (ticket === request) el('loading').textContent = label(el('content').hidden ? 'failed' : 'stale');
             } finally {
-                if (refreshBtn) {
-                    refreshBtn.disabled = false;
-                    refreshBtn.textContent = t('settings_page.buttons.refresh', 'Refresh Data');
+                if (ticket === request) {
+                    refresh.disabled = false;
+                    refresh.textContent = t('settings_page.buttons.refresh');
                 }
             }
         }
-        
-        function getOptimizerUiState(device, summary) {
-            const deviceEnabled = device?.capabilities?.onoff;
-            const summaryEnabled = summary?.optimizer?.enabled;
-            const optimizerEnabled = typeof summaryEnabled === 'boolean'
-                ? summaryEnabled
-                : deviceEnabled !== false;
 
-            return {
-                optimizerEnabled,
-                planPaused: !optimizerEnabled,
-                hasLiveMeasurements: !!summary?.optimizer?.hasLiveMeasurements,
-            };
+        function getOptimizerUiState(device, summary) {
+            const enabled = summary?.optimizer?.enabled ?? device?.capabilities?.onoff;
+            return { optimizerEnabled: enabled === true, planPaused: enabled === false,
+                hasLiveMeasurements: !!summary?.optimizer?.hasLiveMeasurements };
+        }
+
+        // Use the canonical intervals, not display rows (mixed sources have two rows).
+        function windowsFor(intervals, now) {
+            const windows = [];
+            for (const item of [...intervals].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt))) {
+                const start = Date.parse(item.startsAt);
+                const end = item.endsAt ? Date.parse(item.endsAt) : start + 900000;
+                if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) continue;
+                const grid = item.plannedGridEnergyKWh > 0;
+                const solar = item.plannedSolarEnergyKWh > 0;
+                const source = grid && solar ? 'mixed' : grid ? 'grid' : solar ? 'solar' : 'unknown';
+                const last = windows[windows.length - 1];
+                const energy = Number.isFinite(item.plannedEnergyKWh) ? item.plannedEnergyKWh : NaN;
+                if (last && last.end === start && last.source === source) {
+                    last.end = end;
+                    last.energy += energy;
+                } else windows.push({ start, end, source, energy });
+            }
+            return windows.filter(w => w.end > now);
         }
 
         function renderDashboardSummary(device, summary) {
-            const container = document.getElementById('dashboardSummaryContainer');
-            const fallbackStatus = device.capabilities?.optimizer_status || t('settings_page.summary.no_data', 'Keine Daten');
-            const fallbackNextCharge = device.capabilities?.next_charge_start || t('settings_page.summary.next_not_scheduled', 'Nicht geplant');
-            const fallbackSavings = device.capabilities?.estimated_savings || 0;
-            const uiState = getOptimizerUiState(device, summary);
-
-            if (!summary || !summary.currentAction) {
-                container.innerHTML = `
-                    <div class="summary-hero neutral">
-                        <div class="summary-eyebrow">${t('settings_page.summary.eyebrow_now', 'Jetzt')}</div>
-                        <div class="summary-title">${fallbackStatus}</div>
-                        <div class="summary-detail">${t('settings_page.summary.unavailable', 'Eine erklaerende Dashboard-Zusammenfassung ist fuer dieses Geraet noch nicht verfuegbar.')}</div>
+            const now = Date.now();
+            const state = getOptimizerUiState(device, summary);
+            const bat = strategy.batteryStatus || {};
+            const percent = value => Number.isFinite(value) && value >= 0 && value <= 1 ? value * 100 : null;
+            const level = percent(bat.currentSoc);
+            const target = percent(bat.targetSoc);
+            const number = (value, unit, digits = 2) => Number.isFinite(value)
+                ? value.toLocaleString(locale, { maximumFractionDigits: digits, minimumFractionDigits: digits === 2 ? 2 : 0 }) + ' ' + unit : '—';
+            const time = stamp => formatDisplayTime(stamp, locale);
+            const day = stamp => formatDisplayDate(stamp, locale);
+            const horizon = Date.parse(summary?.planHorizon?.endsAt);
+            const expired = Number.isFinite(horizon) && horizon <= now;
+            const valid = !strategy.invalid && !expired && Array.isArray(strategy.chargeIntervals);
+            const windows = valid ? windowsFor(strategy.chargeIntervals, now) : [];
+            const row = ({ start, end, source, energy }, index) => {
+                const note = index === 0 && state.optimizerEnabled ? label(start <= now ? 'during' : 'next') : '';
+                const overnight = day(start) !== day(end);
+                return `<div class="slot ${source}">
+                    <div><small>${day(start)}${note ? ' · ' + note : ''}</small>
+                    <strong>${time(start)}–${overnight ? day(end) + ' ' : ''}${time(end)}</strong></div>
+                    <span class="source">${label(source)}</span><b>${number(energy, 'kWh')}</b></div>`;
+            };
+            const rows = windows.map(row);
+            el('more').hidden = rows.length <= 3;
+            el('remainingWindows').innerHTML = rows.slice(3).join('');
+            el('all').textContent = label('all') + ' (' + rows.length + ')';
+            const action = summary?.currentAction;
+            const flow = summary?.energyFlow;
+            const status = state.planPaused ? 'off' : state.optimizerEnabled ? 'active' : 'unsure';
+            const metric = (key, value) => `<div><small>${label(key)}</small><strong>${value}</strong></div>`;
+            const notice = state.planPaused ? label('paused') : expired ? label('expired') : !valid ? label('missing') : '';
+            el('dashboardSummaryContainer').innerHTML = `
+                <div class="stamp"><span class="state ${status}">${label('optimizer')} · ${label(status)}</span>
+                    <small>${label('fetched')} ${time(now)} · Berlin</small></div>
+                ${notice ? `<div class="notice">${notice}</div>` : ''}
+                <section class="hero">
+                    <div class="battery">
+                        <small>${label('level')}</small>
+                        <div class="level">${number(level, '%', 1)}</div>
+                        <div class="track" aria-hidden="true"><div style="width:${level ?? 0}%"></div>
+                            ${target !== null ? `<i style="left:${target}%"></i>` : ''}</div>
+                        <div class="facts">${metric('stored', number(bat.storedKWh, 'kWh'))}
+                            ${metric('target', number(target, '%', 1))}
+                            ${metric('remaining', number(bat.availableCapacityToTarget, 'kWh'))}</div>
                     </div>
-                    <div class="summary-grid">
-                        <div class="summary-panel">
-                            <div class="summary-panel-label">${t('settings_page.summary.next_event', 'Naechstes Ereignis')}</div>
-                            <div class="summary-panel-value">${fallbackNextCharge}</div>
-                        </div>
-                        <div class="summary-panel">
-                            <div class="summary-panel-label">${t('settings_page.summary.today_forecast', 'Heutige Prognose')}</div>
-                            <div class="summary-panel-value">€${Number(fallbackSavings).toFixed(2)}</div>
-                        </div>
+                    <div class="action">
+                        <small>${label('optimizer')}</small>
+                        <h2>${esc(valid && action?.title || device.capabilities?.optimizer_status || label('unsure'))}</h2>
+                        <p>${esc(state.planPaused ? t('settings_page.summary.plan_paused_note') :
+                            valid ? summary?.currentReason || action?.detail : label('missing'))}</p>
+                        <small>${label('flow')}</small>
+                        <strong>${esc(state.hasLiveMeasurements && flow?.title || t('settings_page.summary.energy_flow_no_measurements'))}</strong>
+                        ${state.hasLiveMeasurements ? `<p>${esc(flow?.detail)}</p>` : ''}
                     </div>
-                `;
-                return;
-            }
-
-            const action = summary.currentAction || {};
-            const nextAction = summary.nextAction || {};
-            const chargePlan = summary.chargePlan || {};
-            const dischargePlan = summary.dischargePlan || {};
-            const planHorizon = summary.planHorizon || {};
-            const battery = summary.battery || {};
-            const savings = summary.savings || {};
-            const nextTime = nextAction.displayTime || t('settings_page.summary.next_not_scheduled', 'Nicht geplant');
-            const nextPlanInfo = (chargePlan.hasPlan && nextAction.key === 'next-charge-window')
-                ? formatText('settings_page.summary.plan_window_subtext', {
-                    energy: Number(chargePlan.totalEnergyKWh || 0).toFixed(2),
-                    price: Number(chargePlan.avgPriceEurPerKWh || 0).toFixed(4),
-                }, '{energy} kWh zu Ø {price} €/kWh')
-                : '';
-            const dischargePlanInfo = dischargePlan.hasPlan
-                ? formatText('settings_page.summary.discharge_plan_subtext', {
-                    count: Number(dischargePlan.windowCount || 0),
-                    time: dischargePlan.nextStart ? formatDisplayDateTime(dischargePlan.nextStart, 'de-DE') : nextTime,
-                }, '{count} Entladefenster geplant · Erste Phase: {time}')
-                : '';
-            const nextPanelLines = [nextTime, nextPlanInfo, dischargePlanInfo].filter(Boolean).join('<br>');
-            const pausedPlanNote = uiState.planPaused
-                ? t('settings_page.summary.plan_paused_note', 'Der Optimizer ist deaktiviert. Berechnete Plaene werden aktuell nicht ausgefuehrt.')
-                : '';
-            const nextPanelSubtext = [pausedPlanNote, nextPanelLines || nextTime].filter(Boolean).join('<br>');
-            const forecastSubtext = uiState.planPaused
-                ? t('settings_page.summary.forecast_paused_subtext', 'Dies ist die letzte berechnete Prognose und aktuell nur informativ.')
-                : (planHorizon.displayTime
-                    ? formatText('settings_page.summary.today_forecast_until_subtext', {
-                        time: planHorizon.displayTime,
-                    }, 'Geschätzte Optimierungswirkung für den aktuellen Plan bis {time}.')
-                    : t('settings_page.summary.today_forecast_subtext', 'Geschätzte Optimierungswirkung für den aktuellen Plan.'));
-            const batteryLine = battery.currentSocPercent !== undefined
-                ? formatText('settings_page.summary.battery_line', {
-                    soc: Number(battery.currentSocPercent).toFixed(1),
-                    target: Number(battery.targetSocPercent || 0).toFixed(1),
-                }, '{soc}% SoC · Ziel-SoC {target}%')
-                : t('settings_page.summary.battery_status_unavailable', 'Batteriestatus nicht verfuegbar');
-            const capacityLine = battery.freeCapacityToTargetKWh !== undefined
-                ? formatText(uiState.planPaused ? 'settings_page.summary.capacity_line_paused' : 'settings_page.summary.capacity_line', {
-                    capacity: Number(battery.freeCapacityToTargetKWh).toFixed(2),
-                }, uiState.planPaused ? 'Freier Ladeplatz bis Ziel-SoC laut letztem Plan: {capacity} kWh' : 'Freier Ladeplatz bis Ziel-SoC: {capacity} kWh')
-                : t('settings_page.summary.no_capacity_available', 'Kein freier Ladeplatz bis zum Ziel-SoC');
-            const aboveTargetLine = battery.aboveTargetDeltaPercent > 0
-                ? formatText('settings_page.summary.above_target_line', {
-                    delta: Number(battery.aboveTargetDeltaPercent).toFixed(1),
-                }, 'Batterie liegt {delta}% ueber dem Zielwert. Dieser Anteil bleibt als Entladepuffer verfuegbar.')
-                : '';
-            const eyebrowText = uiState.planPaused
-                ? t('settings_page.summary.eyebrow_optimizer_state', 'Optimizer-Status')
-                : t('settings_page.summary.eyebrow_current_battery_mode', 'Aktueller Batteriemodus');
-            const nextPanelLabel = uiState.planPaused
-                ? t('settings_page.summary.calculated_plan', 'Berechneter Plan')
-                : t('settings_page.summary.next_up', 'Als Naechstes');
-            const forecastLabel = uiState.planPaused
-                ? t('settings_page.summary.latest_forecast', 'Letzte Prognose')
-                : t('settings_page.summary.today_forecast', 'Heutige Prognose');
-            const energyFlowSubtext = [
-                summary.energyFlow?.detail || t('settings_page.summary.energy_flow_no_measurements', 'Es liegen noch keine Live-Messwerte vor.'),
-                uiState.planPaused ? t('settings_page.summary.live_flow_when_paused', 'Dieser Energiefluss beschreibt nur den Live-Zustand, nicht die aktive Optimizer-Steuerung.') : '',
-            ].filter(Boolean).join('<br>');
-
-            container.innerHTML = `
-                <div class="summary-hero ${action.tone || 'neutral'}">
-                    <div class="summary-eyebrow">${eyebrowText}</div>
-                    <div class="summary-title">${action.title || fallbackStatus}</div>
-                    <div class="summary-detail">${[action.detail || '', summary.currentReason || ''].filter(Boolean).join(' ')}</div>
-                </div>
-                <div class="summary-grid">
-                    <div class="summary-panel">
-                        <div class="summary-panel-label">${t('settings_page.summary.current_energy_flow', 'Aktueller Energiefluss')}</div>
-                        <div class="summary-panel-value">${summary.energyFlow?.title || t('settings_page.summary.energy_flow_unknown', 'Energiefluss unbekannt')}</div>
-                        <div class="summary-panel-subtext">${energyFlowSubtext}</div>
-                    </div>
-                    <div class="summary-panel">
-                        <div class="summary-panel-label">${nextPanelLabel}</div>
-                        <div class="summary-panel-value">${nextAction.title || t('settings_page.summary.no_next_event', 'Kein weiteres Ereignis geplant')}</div>
-                        <div class="summary-panel-subtext">${nextPanelSubtext}</div>
-                    </div>
-                    <div class="summary-panel">
-                        <div class="summary-panel-label">${forecastLabel}</div>
-                        <div class="summary-panel-value">€${Number(savings.todayForecastEur || 0).toFixed(2)}</div>
-                        <div class="summary-panel-subtext">${forecastSubtext}</div>
-                    </div>
-                    <div class="summary-panel">
-                        <div class="summary-panel-label">${t('settings_page.summary.realized', 'Realisiert')}</div>
-                        <div class="summary-panel-value">${formatText('settings_page.summary.realized_last_365', {
-                            amount: Number(savings.realized?.last365DaysEur || 0).toFixed(2),
-                        }, '365 Tage: €{amount}')}</div>
-                        <div class="summary-panel-subtext">${formatText('settings_page.summary.realized_subtext', {
-                            currentMonth: Number(savings.realized?.currentMonthEur || 0).toFixed(2),
-                            lastMonth: Number(savings.realized?.lastMonthEur || 0).toFixed(2),
-                        }, 'Aktueller Monat: €{currentMonth} · Letzter Monat: €{lastMonth}')}</div>
-                    </div>
-                    <div class="summary-panel">
-                        <div class="summary-panel-label">${t('settings_page.summary.battery', 'Batterie')}</div>
-                        <div class="summary-panel-value">${batteryLine}</div>
-                        <div class="summary-panel-subtext">${capacityLine}${aboveTargetLine ? `<br>${aboveTargetLine}` : ''}</div>
-                    </div>
-                </div>
-            `;
+                </section>
+                <section class="schedule">
+                    <div class="line"><h2>${label('windows')}</h2><small>${label('zone')}</small></div>
+                    ${rows.slice(0, 3).join('') || `<p>${label(valid ? 'empty' : 'missing')}</p>`}
+                    ${valid && summary?.planHorizon?.displayTime ? `<small>${label('until')} ${esc(summary.planHorizon.displayTime)}</small>` : ''}
+                </section>`;
+            const savings = summary?.savings;
+            const realized = savings?.realized;
+            el('metrics').innerHTML = `
+                <div>${metric('forecast', number(valid ? savings?.todayForecastEur : null, '€'))}
+                    <small>${valid ? esc(summary?.nextAction?.title) : ''} ${valid ? esc(summary?.nextAction?.displayTime) : ''}</small></div>
+                <div>${metric('actual', number(realized?.last365DaysEur, '€'))}
+                    <small>${realized ? formatText('settings_page.summary.realized_subtext', {
+                        currentMonth: number(realized.currentMonthEur, ''), lastMonth: number(realized.lastMonthEur, '')
+                    }) : ''}</small></div>`;
         }
 
         const DISPLAY_TIME_ZONE = 'Europe/Berlin';
@@ -1115,7 +832,7 @@
             const uiState = getOptimizerUiState(null, summary);
             const chargeIntervals = strategy.chargeIntervals?.length || 0;
             const expensiveIntervals = getDischargeIntervals(strategy).length;
-            const avgPrice = strategy.avgPrice ? strategy.avgPrice.toFixed(4) : '-';
+            const avgPrice = Number.isFinite(strategy.avgPrice) ? strategy.avgPrice.toFixed(4) : '-';
             const neededKWh = Number.isFinite(strategy.neededKWh) ? strategy.neededKWh.toFixed(2) : '-';
             const forecastedDemand = Number.isFinite(strategy.forecastedDemand) ? strategy.forecastedDemand.toFixed(2) : '-';
             const freeCapacity = Number.isFinite(summary?.battery?.freeCapacityToTargetKWh)
@@ -1330,7 +1047,7 @@
             });
             
             // Use avgPrice or calculate it if not available
-            const avgPrice = strategy?.avgPrice || (prices.reduce((sum, p) => sum + p, 0) / prices.length);
+            const avgPrice = strategy?.avgPrice ?? (prices.reduce((sum, p) => sum + p, 0) / prices.length);
             const cheapThreshold = strategy?.cheapThreshold || avgPrice * 0.9;
             const expensiveThreshold = strategy?.expensiveThreshold || avgPrice * 1.1;
             
@@ -1429,7 +1146,7 @@
 
             const dischargeIntervals = getDischargeIntervals(strategy);
             const hasChargeIntervals = !!(strategy?.chargeIntervals && strategy.chargeIntervals.length > 0);
-            const hasBatteryStatus = !!strategy?.batteryStatus;
+            const hasBatteryStatus = Number.isFinite(strategy?.batteryStatus?.currentSoc);
             
             if (!strategy || (!hasChargeIntervals && dischargeIntervals.length === 0 && !hasBatteryStatus)) {
                 container.innerHTML = `<div class="no-data">${t('settings_page.timeline.no_plan', 'Aktuell gibt es noch keinen Optimierungsplan fuer Laden oder Batterienutzung.')}</div>`;
@@ -1456,7 +1173,7 @@
             if (strategy.batteryStatus) {
                 const bat = strategy.batteryStatus;
                 const socPercent = safeToFixed((bat.currentSoc || 0) * 100, 1);
-                const targetPercent = safeToFixed((bat.targetSoc || 0) * 100, 1);
+                const targetPercent = safeToFixed(Number.isFinite(bat.targetSoc) ? bat.targetSoc * 100 : NaN, 1);
                 const availableKWh = safeToFixed(bat.availableCapacity, 2);
                 const storedKWh = safeToFixed(bat.storedKWh, 2);
                 const batteryFull = (typeof bat.currentSoc === 'number' && typeof bat.targetSoc === 'number')
@@ -1587,10 +1304,6 @@
                 : [];
 
             if (chargeEntries.length > 0 || (strategy.chargeIntervals && strategy.chargeIntervals.length > 0)) {
-                // Debug: Show first charge interval info
-                const firstInterval = (chargeEntries[0] || strategy.chargeIntervals[0]);
-                const firstTimeStr = formatDisplayDateTime(firstInterval.startsAt);
-                
                 html += `
                     <div class="planner-section">
                         <div class="planner-section-header">
@@ -1602,14 +1315,10 @@
                             <span class="planner-badge">${(chargeEntries.length > 0 ? chargeEntries.length : strategy.chargeIntervals.length)}</span>
                         </div>
                         <div class="planner-stack">
-                    <div class="status-item active" style="margin-bottom: 16px;">
-                        <span class="status-label">${t('settings_page.timeline.next_planned_window', 'Nächstes geplantes Ladefenster')}:</span>
-                        <span class="status-value">${firstTimeStr}</span>
-                    </div>
                 `;
                 html += '<div class="timeline">';
 
-                const displayEntries = (chargeEntries.length > 0 ? chargeEntries : strategy.chargeIntervals).slice(0, 12);
+                const displayEntries = (chargeEntries.length > 0 ? chargeEntries : strategy.chargeIntervals);
 
                 displayEntries.forEach(entry => {
                     const timeStr = formatDisplayTime(entry.startsAt);
@@ -1633,11 +1342,6 @@
                         </div>
                     `;
                 });
-
-                const totalEntryCount = (chargeEntries.length > 0 ? chargeEntries.length : strategy.chargeIntervals.length);
-                if (totalEntryCount > 12) {
-                    html += `<div class="no-data">${formatText('settings_page.timeline.more_entries', { count: totalEntryCount - 12 }, '... and {count} more entries')}</div>`;
-                }
 
                 if (strategy.plannedCharging && typeof strategy.plannedCharging.totalEnergyKWh === 'number' && Number.isFinite(strategy.plannedCharging.totalEnergyKWh) && strategy.plannedCharging.totalEnergyKWh > 0) {
                     html += `
@@ -1704,7 +1408,7 @@
                 `;
                 html += '<div class="timeline">';
                 
-                const displayIntervals = dischargeIntervals.slice(0, 12);
+                const displayIntervals = dischargeIntervals;
                 
                 displayIntervals.forEach(interval => {
                     const timeStr = formatDisplayTime(interval.startsAt);
