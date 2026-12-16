@@ -19,6 +19,7 @@ jest.mock('../drivers/energy-optimizer/plan-worker', () => ({
 
 const { optimizeStrategyWithLp } = require('../drivers/energy-optimizer/plan-worker');
 const Optimizer = require('../drivers/energy-optimizer/device');
+const towerSoc = require('../lib/tower-soc');
 const Battery = require('../drivers/rct-power-storage-dc/device');
 const { Identifier, SOCStrategy } = require('../lib/rctjavalib/datagram');
 
@@ -183,6 +184,77 @@ describe('Energy Optimizer tile', function() {
     return jest.useRealTimers();
   });
 
+  async function verifyInterval(seconds) {
+    const {
+      boot, settings, conn, battery,
+    } = fixture();
+    settings.polling_interval = seconds;
+    const { host, toggle } = await boot();
+    optimizeStrategyWithLp.mockImplementation(() => ({
+      ...plan(), chargeIntervals: [], dischargeIntervals: [{ index: 0, demandKWh: 1 }],
+    }));
+    await toggle(true);
+    delete host.startPolling;
+    host.decisionInputs = async () => ({
+      current: () => true, soc: 9.9, capacity: 10, battery,
+    });
+    host.startPolling();
+    await jest.advanceTimersByTimeAsync(0);
+    conn.queryFloat32.mockClear();
+    conn.write.mockClear();
+    conn.queryFloat32.mockResolvedValue(0.099);
+    await jest.advanceTimersByTimeAsync(seconds * 1000 - 1);
+    expect(conn.queryFloat32).not.toHaveBeenCalledWith(Identifier.BATTERY_TOWER_1_SOC);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(conn.write.mock.calls).toEqual(hold);
+    host.stopPolling();
+  }
+
+  test('reserve follows 10 s polling', async function() {
+    await verifyInterval(10);
+  });
+  test('reserve follows 30 s polling', async function() {
+    await verifyInterval(30);
+  });
+  test('reserve follows 59 s polling', async function() {
+    await verifyInterval(59);
+  });
+
+  test('settings replace both timers without an extra poll', async function() {
+    const { boot, battery } = fixture();
+    const { host } = await boot();
+    delete host.startPolling;
+    for (const device of [battery, host]) {
+      device.updateDeviceData = jest.fn(async () => {});
+      device.startPolling(10);
+      await device.onSettings({ changedKeys: ['polling_interval'], newSettings: { polling_interval: 30 } });
+      await jest.advanceTimersByTimeAsync(29999);
+      expect(device.updateDeviceData).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(device.updateDeviceData).toHaveBeenCalledTimes(2);
+      device.stopPolling();
+    }
+  });
+
+  test('display and optimizer share fractional readings but pre-write checks refresh', async function() {
+    const { battery, conn } = fixture();
+    const register = Identifier.BATTERY_TOWER_1_SOC;
+    const shared = () => battery.readControlSoc(true, { started: Date.now() });
+    conn.queryFloat32.mockResolvedValue(0.0891);
+    const [display, control] = await Promise.all([towerSoc(battery, register), shared()]);
+    expect(Math.round(display.value * 100)).toBe(9);
+    expect(control).toBe(8.91);
+    expect(conn.queryFloat32).toHaveBeenCalledTimes(1);
+    conn.queryFloat32.mockResolvedValue(0.08);
+    await expect(battery.readControlSoc(true, { started: Date.now(), fresh: true })).resolves.toBe(8);
+    conn.conn = {};
+    conn.queryFloat32.mockResolvedValue(0.11);
+    await expect(shared()).resolves.toBe(11);
+    jest.advanceTimersByTime(1000);
+    await shared();
+    expect(conn.queryFloat32).toHaveBeenCalledTimes(4);
+  });
+
   test('reserve locks mid-slot, tops up once, and stops on disable', async function() {
     const {
       boot, conn, battery, store,
@@ -198,24 +270,29 @@ describe('Energy Optimizer tile', function() {
     expect(host.lastBatteryMode).toBe('NORMAL');
     conn.write.mockClear();
     conn.queryFloat32.mockResolvedValue(0.099);
-    await host.checkReserve();
+    jest.advanceTimersByTime(2000);
+    await host.updateDeviceData();
     expect(conn.write.mock.calls).toEqual(hold);
     conn.write.mockClear();
     conn.queryFloat32.mockResolvedValue(0.089);
-    await host.checkReserve();
+    jest.advanceTimersByTime(2000);
+    await host.updateDeviceData();
     expect(conn.write.mock.calls).toEqual(charge);
     expect(host.delivery.budget).toBeCloseTo(0.11);
-    expect(store.get('grid_attempt_until')).toBe(Date.now() + 900000);
+    expect(store.get('grid_attempt_until')).toBe(Date.parse('2025-01-15T17:15:00Z'));
     conn.queryFloat32.mockResolvedValue(0.10);
-    await host.checkReserve();
+    jest.advanceTimersByTime(2000);
+    await host.updateDeviceData();
     expect(host.delivery).toBeNull();
     conn.queryFloat32.mockResolvedValue(0.089);
     conn.write.mockClear();
-    await host.checkReserve();
+    jest.advanceTimersByTime(2000);
+    await host.updateDeviceData();
     expect(conn.write.mock.calls).toEqual(hold);
     await toggle(false);
     conn.write.mockClear();
-    await host.checkReserve();
+    jest.advanceTimersByTime(2000);
+    await host.updateDeviceData();
     expect(conn.write).not.toHaveBeenCalled();
   });
 

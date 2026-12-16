@@ -619,23 +619,6 @@ class EnergyOptimizerDevice extends RCTDevice {
     await this.teardownOptimizer(true);
   }
 
-  /**
-   * Central update method - called by RCTDevice.startPolling()
-   * This is the main heartbeat of the optimizer
-   */
-  startPolling() {
-    super.startPolling();
-    if (!this.deleted) {
-      this.reserveTimer = setInterval(() => this.checkReserve().catch((err) => this.error('Reserve check', err)), 10000);
-    }
-  }
-
-  stopPolling() {
-    clearInterval(this.reserveTimer);
-    this.reserveTimer = null;
-    super.stopPolling();
-  }
-
   async checkReserve() {
     const epoch = this.controlEpoch;
     const slot = slotStart(Date.now());
@@ -644,29 +627,20 @@ class EnergyOptimizerDevice extends RCTDevice {
       && !this.startingControl && !this.pendingSettings && !this.releasePending && !this.ownerRelease
       && epoch === this.controlEpoch && plan && plan === this.currentStrategy && !plan.invalid
       && this.lastOptimizationSlot === slot && slotStart(Date.now()) === slot;
-    if (this._updateDeviceDataRunning || !current()) return;
-    this._updateDeviceDataRunning = true;
-    try {
-      if (this.delivery?.charge) {
-        if (this.delivery.reserve) await strategyExecutionService.checkActiveSoc(this, epoch);
-        return;
-      }
-      const battery = this.getDeviceById('rct-power-storage-dc', this.getSetting('battery_device_id'));
-      if (!battery) return;
-      const { value } = await strategyExecutionService.sampleSoc(this, battery);
-      if (!current() || value === null || value > reserve.FLOOR) return;
-      if (value <= reserve.CUTOFF) {
-        if (this.controlledId) await this.releaseOverride(true);
-        return;
-      }
-      if (this.lastBatteryMode === 'CONSTANT'
-        && (value > reserve.REFILL || this.getStoreValue('grid_attempt_until') > Date.now())) return;
-      const inputs = await this.decisionInputs();
-      if (!current() || !inputs?.current() || inputs.battery !== battery) return;
-      await this.executeOptimizationStrategy(slot, { ...inputs, reserveOnly: true });
-    } finally {
-      if (epoch === this.controlEpoch) this._updateDeviceDataRunning = false;
+    if (!current() || this.delivery?.charge) return;
+    const battery = this.getDeviceById('rct-power-storage-dc', this.getSetting('battery_device_id'));
+    if (!battery) return;
+    const { value } = await strategyExecutionService.sampleSoc(this, battery);
+    if (!current() || value === null || value > reserve.FLOOR) return;
+    if (value <= reserve.CUTOFF) {
+      if (this.controlledId) await this.releaseOverride(true);
+      return;
     }
+    if (this.lastBatteryMode === 'CONSTANT'
+      && (value > reserve.REFILL || this.getStoreValue('grid_attempt_until') > Date.now())) return;
+    const inputs = await this.decisionInputs();
+    if (!current() || !inputs?.current() || inputs.battery !== battery) return;
+    await this.executeOptimizationStrategy(slot, { ...inputs, reserveOnly: true });
   }
 
   async updateDeviceData() {
@@ -706,6 +680,7 @@ class EnergyOptimizerDevice extends RCTDevice {
       }
       const prices = tibberPrices.coverage(this);
       this.refreshPriceSettings = false;
+      const wasControlled = this.controlledId || this.releasePending;
       const recovering = prices && (!prices.complete || this.priceSession.degraded);
       if (recovering) {
         await this.recoverPrices(epoch, prices);
@@ -742,6 +717,8 @@ class EnergyOptimizerDevice extends RCTDevice {
           if (!this.getAvailable()) await this.setAvailable();
           if (epoch === this.controlEpoch) this.configUnavailable = false;
         }
+      } else if (this.lastOptimizationSlot === slot && (!wasControlled || this.controlledId)) {
+        await this.checkReserve();
       }
     } catch (error) {
       this.error('Error in updateDeviceData:', error);
@@ -1119,7 +1096,13 @@ class EnergyOptimizerDevice extends RCTDevice {
   /**
    * onSettings is called when the user updates the device's settings
    */
-  async onSettings({ oldSettings, newSettings, changedKeys }) {
+  async onSettings(settings) {
+    const { lifecycle } = this;
+    await this.applyOptimizerSettings(settings);
+    if (this.lifecycle === lifecycle) this.applyPollingSetting(settings);
+  }
+
+  async applyOptimizerSettings({ oldSettings, newSettings, changedKeys }) {
     // Overlapping callbacks can carry stale values for unchanged keys.
     const pending = this.pendingSettings;
     const changes = { ...pending?.changes };

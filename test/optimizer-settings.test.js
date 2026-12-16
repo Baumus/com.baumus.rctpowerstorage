@@ -216,7 +216,7 @@ describe('optimizer settings commit', function() {
         chargeIntervals: [], dischargeIntervals: [], totalChargeKWh: 0, totalDischargeKWh: 0, savings: 0,
       });
       host.calculateOptimalStrategy = Optimizer.prototype.calculateOptimalStrategy;
-      host.getDeviceById = () => ({ getSetting: () => 5000 });
+      host.getDeviceById = () => ({ getSetting: () => 5000, readControlSoc: async () => 50 });
       host.calculateBatteryEnergyCost = () => null;
       await change(second);
       Object.assign(settings, second);

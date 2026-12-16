@@ -197,16 +197,17 @@ function gridTarget(host) {
   return Number(host.getSettingOrDefault('target_soc', DEFAULT_TARGET_SOC));
 }
 
-async function sampleSoc(host, battery) {
-  const started = Date.now();
+async function sampleSoc(host, battery, fresh = false) {
+  const sample = { started: Date.now(), fresh };
   let timer;
   try {
     const value = await Promise.race([
-      battery.readControlSoc(true),
+      battery.readControlSoc(true, sample),
       new Promise((resolve) => {
         timer = setTimeout(() => resolve(null), SOC_MAX_AGE_MS);
       }),
     ]);
+    const { started } = sample;
     const age = Date.now() - started;
     if (age >= 0 && age < SOC_MAX_AGE_MS && Number.isFinite(value) && value >= 0 && value <= 100) {
       return { value, expires: started + SOC_MAX_AGE_MS };
@@ -346,7 +347,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
   if (inputs?.battery && (inputs.battery !== batteryDevice || !inputs.current())) return host.invalidPlan(epoch);
   const plan = host.currentStrategy;
   if (!plan || plan.invalid) return host.invalidPlan(epoch);
-  const { value: currentSocPercent, expires } = await sampleSoc(host, batteryDevice);
+  const { value: currentSocPercent, expires } = await sampleSoc(host, batteryDevice, !inputs?.battery);
   if (!current() || host.currentStrategy !== plan) return false;
   if (currentSocPercent === null || (inputs?.battery && !inputs.current())) {
     if (inputs) {
@@ -361,7 +362,9 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
   const minSocThresholdPercent = parseFloat(host.getSettingOrDefault('min_soc_threshold', DEFAULT_MIN_SOC_THRESHOLD));
   const sunrisePriority = getSunrisePriorityContext(host, now);
   if (sunrisePriority.active) {
-    host.log(`   Sunrise priority window active (source=${sunrisePriority.source}, sunrise=${Math.floor(sunrisePriority.sunriseMinutes / 60).toString().padStart(2, '0')}:${(sunrisePriority.sunriseMinutes % 60).toString().padStart(2, '0')})`);
+    const hours = Math.floor(sunrisePriority.sunriseMinutes / 60).toString().padStart(2, '0');
+    const minutes = (sunrisePriority.sunriseMinutes % 60).toString().padStart(2, '0');
+    host.log(`   Sunrise priority window active (source=${sunrisePriority.source}, sunrise=${hours}:${minutes})`);
   }
 
   // Use pure function to decide battery mode
@@ -463,7 +466,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
         if (decision.slot && host.delivery === decision.slot) delivery.stop(host);
         return false;
       }
-      const fresh = await sampleSoc(host, batteryDevice);
+      const fresh = await sampleSoc(host, batteryDevice, true);
       if (host.controlStopped || host.deleted || host.controlEpoch !== epoch) return false;
       if (!valid() || fresh.value === null || fresh.value <= reserve.CUTOFF
         || (decision.mode === BATTERY_MODE.NORMAL && fresh.value <= reserve.FLOOR)

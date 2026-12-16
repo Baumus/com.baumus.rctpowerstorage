@@ -23,12 +23,12 @@ function createPriceCache(startHour = 0, count = 96) {
   return cache;
 }
 
-describe('strategy-execution PV kickstart', () => {
-  beforeEach(() => {
+describe('strategy-execution PV kickstart', function() {
+  beforeEach(function() {
     jest.useFakeTimers();
   });
 
-  afterEach(() => {
+  afterEach(function() {
     jest.useRealTimers();
   });
 
@@ -128,7 +128,7 @@ describe('strategy-execution PV kickstart', () => {
     });
     host.lastDataSlot = Date.now();
     host.clearOverride = jest.fn();
-    ['decideSlot', 'decisionInputs', 'invalidPlan', 'releaseOverride', 'updateDeviceData'].forEach((method) => {
+    ['decideSlot', 'decisionInputs', 'invalidPlan', 'releaseOverride', 'checkReserve', 'updateDeviceData'].forEach((method) => {
       host[method] = jest.fn(Optimizer.prototype[method]);
     });
     const solar = host.getDeviceById('solar-panel');
@@ -377,7 +377,7 @@ describe('strategy-execution PV kickstart', () => {
     expect(host.applyBatteryMode).toHaveBeenCalledTimes(1);
   });
 
-  it('forces NORMAL in the morning window when PV is still <= 50W and last mode was CONSTANT', async () => {
+  it('forces NORMAL in the morning window when PV is still <= 50W and last mode was CONSTANT', async function() {
     // 06:30Z = 07:30 Europe/Berlin (CET) on Jan 15
     const host = createHost({ berlinNowIso: '2024-01-15T06:30:00.000Z', solarW: 0, lastMode: BATTERY_MODE.CONSTANT });
 
@@ -391,7 +391,7 @@ describe('strategy-execution PV kickstart', () => {
     ).toBe(true);
   });
 
-  it('does not force NORMAL outside the morning window', async () => {
+  it('does not force NORMAL outside the morning window', async function() {
     // 13:00Z = 14:00 Europe/Berlin (CET)
     const host = createHost({ berlinNowIso: '2024-01-15T13:00:00.000Z', solarW: 0, lastMode: BATTERY_MODE.CONSTANT });
 
@@ -402,7 +402,7 @@ describe('strategy-execution PV kickstart', () => {
     expect(decision.mode).toBe(BATTERY_MODE.CONSTANT);
   });
 
-  it('allows a recovery-window re-kickstart after morning when PV dropped to zero again', async () => {
+  it('allows a recovery-window re-kickstart after morning when PV dropped to zero again', async function() {
     // 11:45Z = 12:45 Europe/Berlin (CET), inside recovery window (until 14:00)
     const host = createHost({ berlinNowIso: '2024-01-15T11:45:00.000Z', solarW: 0, lastMode: BATTERY_MODE.CONSTANT });
     host.pvKickstartAttemptDateKey = '2024-01-15';
@@ -420,7 +420,7 @@ describe('strategy-execution PV kickstart', () => {
     expect(decision.reason).toContain('attempt 2/4');
   });
 
-  it('does not re-kickstart in recovery window during cooldown', async () => {
+  it('does not re-kickstart in recovery window during cooldown', async function() {
     // 11:45Z = 12:45 Europe/Berlin (CET)
     const host = createHost({ berlinNowIso: '2024-01-15T11:45:00.000Z', solarW: 0, lastMode: BATTERY_MODE.CONSTANT });
     host.pvKickstartAttemptDateKey = '2024-01-15';
@@ -436,7 +436,7 @@ describe('strategy-execution PV kickstart', () => {
     expect(decision.mode).toBe(BATTERY_MODE.CONSTANT);
   });
 
-  it('does not re-kickstart in recovery window without prior daylight peak', async () => {
+  it('does not re-kickstart in recovery window without prior daylight peak', async function() {
     // 11:45Z = 12:45 Europe/Berlin (CET)
     const host = createHost({ berlinNowIso: '2024-01-15T11:45:00.000Z', solarW: 0, lastMode: BATTERY_MODE.CONSTANT });
     host.pvKickstartAttemptDateKey = '2024-01-15';
