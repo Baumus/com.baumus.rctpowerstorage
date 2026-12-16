@@ -73,3 +73,14 @@ test('callback-only settings bridge allows retry after discovery failure', async
   await elements.refreshBtn.onclick();
   expect(elements.loading.textContent).toContain('device_list.empty_detail');
 });
+
+test('energy chart compares whole windows, including mixed sources, without inventing missing values', function() {
+  const chart = vm.runInNewContext(script + '\nenergyChart;');
+  const render = (rows) => chart(rows, String, String, (v) => Number.isFinite(v) ? v : '—');
+  const rows = windowsFor([slot(0, 1, 1), slot(1, 1, 0), { startsAt: slot(2).startsAt }], start);
+  expect(render(rows)).toContain('energy-fill mixed" style="width:100%"');
+  expect(render(rows)).toContain('energy-fill grid" style="width:50%"');
+  expect(render(rows)).not.toContain('NaN');
+  expect(render(rows.slice(2))).toBe('');
+  expect(render([])).toBe('');
+});

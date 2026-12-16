@@ -138,6 +138,7 @@
   },
   "settings_page": {
     "overview": {
+      "energyChart": "Planned energy per charging window",
       "locale": "en-GB",
       "heading": "Battery & charging plan",
       "fetched": "Retrieved",
