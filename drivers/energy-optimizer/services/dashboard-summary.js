@@ -244,6 +244,10 @@ function getCurrentReason(host, strategy, activeChargeInterval, activeDischargeI
     return translate(host, 'dashboard.current_reason.optimizer_disabled', 'Der Optimizer ist deaktiviert. Vorhandene Lade- und Entladeplaene werden aktuell nicht angewendet.');
   }
 
+  if (strategy.invalid) {
+    return translate(host, 'dashboard.current_reason.invalid_plan', 'Ladeplan konnte nicht berechnet werden.');
+  }
+
   if (activeChargeInterval) {
     return translate(host, 'dashboard.current_reason.active_charge', 'Der aktuelle Strompreis liegt in einem geplanten guenstigen Ladefenster.');
   }

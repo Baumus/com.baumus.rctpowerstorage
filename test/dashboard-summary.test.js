@@ -278,3 +278,7 @@ describe('dashboard summary service', () => {
     expect(summary.energyFlow.optimizerEnabled).toBe(false);
   });
 });
+it('distinguishes a failed solve from an uneconomic window', () => {
+  const summary = buildDashboardSummary(createHost(), { invalid: true, chargeIntervals: [], dischargeIntervals: [] });
+  expect(summary.currentReason).toBe('Ladeplan konnte nicht berechnet werden.');
+});
