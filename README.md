@@ -166,6 +166,17 @@ This app fully supports Homey Energy:
 - Disable battery discharge
 - Enable default operating mode
 
+### Example: keep the home battery from powering an EV overnight
+
+Enable inverter management only if you intend Homey to control the inverter.
+Use one controller at a time: pause conflicting optimizer schedules or external automations first.
+
+1. **EV charging starts:** run **Disable battery discharge**. Homey requests External mode with a 0 W battery power target and grid use enabled. This is a hold request, not a physical disconnect or a guarantee against small balancing currents.
+2. **EV charging stops or is cancelled:** run **Enable default operating mode**. Add a fallback for a missed stop event and check the actual battery power and strategy.
+3. **After handback:** resume any automation you paused once the expected mode is confirmed.
+
+With native return enabled the requested defaults are Internal, 0 W and grid use off. Otherwise Homey applies the configured return strategy, power and grid setting. This does not reset independent Home Assistant switches or restore an arbitrary previous state. **Enable grid charging** actively requests charging; it is not the hold action.
+
 ## Support
 
 For issues, questions, or feature requests, please visit:
