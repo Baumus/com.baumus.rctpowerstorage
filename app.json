@@ -2230,6 +2230,7 @@
       "decimals": 2,
       "getable": true,
       "setable": false,
+      "icon": "/assets/estimated-savings.svg",
       "uiComponent": "sensor"
     },
     "load_household": {
@@ -2275,6 +2276,7 @@
       },
       "getable": true,
       "setable": false,
+      "icon": "/assets/next-charge-start.svg",
       "uiComponent": "sensor"
     },
     "optimizer_status": {
@@ -2294,6 +2296,7 @@
       },
       "getable": true,
       "setable": false,
+      "icon": "/assets/optimizer-status.svg",
       "uiComponent": "sensor"
     },
     "soc_strategy": {
