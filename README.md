@@ -15,6 +15,12 @@ Set the fixed feed-in tariff in the optimizer’s advanced settings (ct/kWh,
 default 7, zero allowed). Only surplus left after modeled automatic
 battery charging earns export revenue. See [economics and control limits](docs/import-cost.md).
 
+### Automatic inverter control
+
+When the optimizer is ON and inverter management is enabled, it checks the battery strategy, grid charge power, and grid power permission on configured polls. It restores the valid optimizer target after manual or Flow changes and skips writes when all three settings already match. Battery, telemetry, and charge-attempt safeguards still apply.
+
+Switching the optimizer OFF returns the inverter to its configured defaults once. An unconfirmed handback resumes automatically after a connection loss or restart; after confirmation, the optimizer leaves manual and Flow changes alone. Disabling inverter management pauses writes, including pending handback. Rechecks use fresh inverter reads and back off to a maximum interval of five minutes.
+
 ## Devices
 
 ### RCT Power Storage DC (Battery)

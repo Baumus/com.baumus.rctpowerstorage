@@ -26,48 +26,42 @@ function enqueue(device, operation) {
 async function readMode(device) {
   await device.ensureConnection({ throwOnError: true });
   const { conn } = device;
-  return Promise.all(registers.map((register) => {
-    // The pinned connection caches reads even across verified writes.
+  const values = await Promise.all(registers.map((register) => {
+    // Evict inside the FIFO: an earlier queued read could repopulate the cache.
+    if (conn._enqueueRequest && conn._queryNow) {
+      return conn._enqueueRequest(() => {
+        conn.cache.entries.delete(register.id);
+        return conn._queryNow(register);
+      });
+    }
     conn.cache.entries.delete(register.id);
     return conn.query(register);
   }));
-}
-
-function defaults(device) {
-  return [
-    device.getSetting('default_soc_strategy'),
-    device.getSetting('default_max_grid_charge_power'),
-    Number(device.getSetting('default_use_grid_power_enabled')),
-  ];
+  if (typeof values[0] !== 'string' || !Number.isFinite(values[1]) || ![0, 1].includes(values[2])) {
+    throw new Error('Invalid inverter mode readback');
+  }
+  return values;
 }
 
 function same(actual, expected) {
-  return Array.isArray(expected) && expected.length === 3
-    && actual.every((value, i) => value === expected[i]);
+  return actual.every((value, i) => value === expected[i]);
 }
 
-async function clear(device) {
-  if (device.getStoreValue(KEY)) {
-    await device.unsetWarning();
-    await device.unsetStoreValue(KEY);
-  }
+async function journal(device, guard, result) {
+  const key = 'optimizer_mode_journal';
+  const entries = device.getStoreValue(key) || [];
+  const { before, target } = guard;
+  // Do not write flash for every unchanged poll.
+  const last = entries[entries.length - 1];
+  if (result === 'matched' && last?.result === result && same(target, last.target)) return;
+  await device.setStoreValue(key, [...entries.slice(-31), {
+    timestamp: Date.now(), before, target, result,
+  }]);
 }
 
-async function warn(device, error) {
-  try {
-    await device.setWarning(device.homey.__('status.release_pending'));
-  } catch (warningError) {
-    device.log('Could not display inverter warning', warningError);
-  }
-  throw error;
-}
-
-// writeMode polls signal.aborted immediately before dispatch. A scheduled
-// timeout alone can run too late behind queued microtasks.
 function ordinaryGuard(current) {
   return {
     current,
-    before: current,
     signal: {
       get aborted() {
         return !current();
@@ -77,24 +71,46 @@ function ordinaryGuard(current) {
 }
 
 async function writeMode(device, values, guard) {
-  if (guard && !await guard.before()) return false;
+  if (guard && !guard.current()) return false;
+  const automatic = guard?.control;
+  if (automatic) {
+    guard.target = [SOCStrategy.toString(values[0]), Number(values[1]), Number(values[2])];
+    guard.before = await readMode(device);
+    if (!guard.current()) return false;
+    // A matching external mode must not bypass the transport's protective
+    // INTERNAL switch during calibration or another non-normal state.
+    if (same(guard.before, guard.target) && (!device.conn._queryNow
+      || await device.conn._enqueueRequest(() => device.conn._queryNow(Identifier.BATTERY_STATUS, true)) === 0)) {
+      if (!guard.current()) return false;
+      guard.result = 'matched';
+      automatic.onVerified?.();
+      return true;
+    }
+    await device.setStoreValue(KEY, { owner: automatic.owner, uncertain: true });
+    await journal(device, guard, 'dispatch');
+    if (!guard.current()) return false;
+  }
   const steps = registers.map((identifier, i) => ({ identifier, value: values[i] }));
-  const result = await device.conn.writeMode(steps, { signal: guard?.signal });
-  const { outcome, verified, error } = result;
+  const { outcome, verified, error } = await device.conn.writeMode(steps, { signal: guard?.signal });
   if (outcome === 'verified' && verified === steps.length) {
-    guard?.confirm?.(values);
+    if (automatic) {
+      if (!guard.current()) return false;
+      if (!same(await readMode(device), guard.target)) {
+        const failure = new Error('Inverter mode verification mismatch');
+        failure.modeResult = { outcome: 'unknown', verified };
+        throw failure;
+      }
+      if (!guard.current()) return false;
+      guard.result = 'verified';
+      automatic.onVerified?.();
+    }
     return !guard || guard.current();
   }
-  // Only a clean stop before dispatch can confer ownership of a prefix.
-  if (guard?.confirm && !error && ((outcome === 'cancelled' && verified === 0)
-    || (outcome === 'partial' && verified > 0 && verified < steps.length))) {
-    guard.confirm(values.slice(0, verified));
+  if (automatic && !error && !guard.current()) {
+    if (outcome === 'cancelled' && !verified && !guard.control.current()) return false;
+    device.modeWarning = true;
+    await device.setWarning(device.homey.__('status.reconcile_pending'));
     return false;
-  }
-  // Only these v2 outcomes guarantee no dispatch. A blocked battery
-  // may already have triggered a protective strategy change.
-  if (verified === 0 && (outcome === 'failed' || outcome === 'cancelled')) {
-    await guard?.onNoDispatch?.();
   }
   const failure = error || new Error(`Mode request ${outcome}`);
   failure.modeResult = { outcome, verified };
@@ -104,129 +120,61 @@ async function writeMode(device, values, guard) {
 function apply(device, operation, control) {
   return enqueue(device, async (active) => {
     if (!control) {
-      // Manual intent revokes ownership even when it requests identical values.
-      await clear(device);
-      if (!active()) throw new Error('Flow cancelled');
       const result = await operation(ordinaryGuard(active));
       if (!active()) throw new Error('Flow result unknown');
       return result;
     }
+    // Authority comes from current optimizer intent, not historical ownership.
     const { owner, override } = control;
-    let cancelled = false;
-    const current = () => {
-      if (!active() || !control.current()) cancelled = true;
-      return !cancelled;
-    };
-    const { signal } = ordinaryGuard(current);
-    if (!current()) return false;
-    let expected;
-    let started = false;
-    let wrote = false;
-    let previous = device.getStoreValue(KEY);
-    if (previous?.uncertain) {
-      // An unverified write cannot establish ownership, even if the new
-      // request matches it. Only confirmed defaults permit automatic re-entry.
-      try {
-        expected = await readMode(device);
-        if (!same(expected, defaults(device))) {
-          throw new Error('Inverter override not confirmed; check manually');
-        }
-        await clear(device);
-        previous = null;
-      } catch (error) {
-        return warn(device, error);
-      }
-      if (!current()) return false;
-    }
-    const before = async () => {
-      if (!current()) return false;
-      if (override && !expected) expected = await readMode(device);
-      if (!current()) return false;
-      // A crash or failed verification must never confer ownership.
-      await device.setStoreValue(KEY, { owner, uncertain: true });
-      started = true;
-      return current();
-    };
-    const confirm = (values) => {
-      wrote = values.length > 0;
-      if (override) {
-        values.forEach((value, i) => {
-          expected[i] = i === 0 ? SOCStrategy.toString(value) : Number(value);
-        });
-      }
-      if (values.length < registers.length) cancelled = true;
-      else if (current()) control.onVerified?.();
-    };
+    const previous = device.getStoreValue(KEY);
+    const current = () => active() && control.current()
+      && Boolean(device.getSetting('enable_inverter_management'));
+    if (!active() || !control.current()) return false;
+    const guard = { ...ordinaryGuard(current), control, before: null, target: null };
     try {
-      await operation({
-        before, confirm, current, signal,
-      });
-      if (!started) return false;
-      if (!active()) throw new Error('Mode result unknown');
-      if (!wrote) {
-        if (previous) await device.setStoreValue(KEY, previous);
-        else await device.unsetStoreValue(KEY);
+      await operation(guard);
+      if (!guard.result || !current()) {
+        if (guard.target) await journal(device, guard, 'interrupted');
         return false;
       }
       if (override) {
-        await device.setStoreValue(KEY, { owner, expected });
+        if (previous?.owner !== owner || !previous?.expected || !same(guard.target, previous.expected)
+          || guard.result !== 'matched') {
+          await device.setStoreValue(KEY, { owner, expected: guard.target });
+        }
+      } else if (device.getStoreValue(KEY)) {
+        await device.unsetStoreValue(KEY);
+      }
+      await journal(device, guard, guard.result);
+      if (previous?.uncertain || guard.result === 'verified' || device.modeWarning) {
         await device.unsetWarning();
-      } else if (current()) {
-        await clear(device);
-      } else {
-        throw new Error('Default mode interrupted');
+        device.modeWarning = false;
       }
       return current();
     } catch (error) {
-      // A rejected first step dispatched no optimizer command. Do not
-      // claim the library's protective action or erase pre-existing ownership.
-      if (started && !previous && error.code === 'BATTERY_NOT_NORMAL'
-        && error.modeResult?.outcome === 'blocked' && error.modeResult.verified === 0) {
-        await device.unsetStoreValue(KEY);
-        throw error;
+      const mode = error.modeResult || error.cause?.modeResult;
+      try {
+        if (mode?.verified === 0 && ['blocked', 'failed', 'cancelled'].includes(mode.outcome)) {
+          if (previous) await device.setStoreValue(KEY, previous);
+          else await device.unsetStoreValue(KEY);
+        }
+        await journal(device, guard, mode?.outcome || 'unconfirmed');
+        device.modeWarning = true;
+        await device.setWarning(device.homey.__(device.getSetting('enable_inverter_management')
+          ? 'status.reconcile_pending' : 'status.management_disabled'));
+      } catch (warningError) {
+        device.log('Could not record inverter warning', warningError);
       }
-      if (started) return warn(device, error);
       throw error;
     }
   });
 }
 
-function release(device, owner, allowWrite, alive = () => true) {
-  return enqueue(device, async (active) => {
-    const current = () => active() && allowWrite();
-    const record = device.getStoreValue(KEY);
-    if (!record || record.owner !== owner) return;
-    try {
-      const actual = await readMode(device);
-      if (!same(actual, defaults(device))) {
-        if (!record.uncertain && !same(actual, record.expected)) {
-          await device.setStoreValue(KEY, { owner, uncertain: true });
-          throw new Error('Inverter settings changed; check manually');
-        }
-        if (!current() || record.uncertain) {
-          throw new Error('Inverter override not confirmed; check manually');
-        }
-        await device.setStoreValue(KEY, { owner, uncertain: true });
-        if (!current()) throw new Error('Release cancelled');
-        // Once started, finish a handback across ON/OFF toggles, not teardown.
-        const live = () => active() && alive();
-        await device.writeDefaultMode({
-          ...ordinaryGuard(live),
-          onNoDispatch: async () => {
-            // Preserve verified ownership only; release re-reads all registers on retry.
-            if (!device.deleted && device.getStoreValue(KEY)?.owner === owner) {
-              await device.setStoreValue(KEY, record);
-            }
-          },
-        });
-        if (!live()) throw new Error('Release interrupted');
-      }
-      if (!active()) throw new Error('Release cancelled');
-      await clear(device);
-    } catch (error) {
-      await warn(device, error);
-    }
+async function release(device, owner, allowWrite, alive = () => true) {
+  const confirmed = await apply(device, (guard) => device.writeDefaultMode(guard), {
+    owner, override: false, current: () => allowWrite() && alive(),
   });
+  if (!confirmed) throw new Error('Release interrupted');
 }
 
 async function matchesGridCharge(device, watts) {

@@ -31,6 +31,7 @@ function fixture(mode, failedStep, error) {
     default_use_grid_power_enabled: false,
     max_grid_charge_power: 500,
   };
+  const values = { strategy: 'External', power: -123, grid: 1 };
   const conn = {
     async writeMode(steps, { signal }) {
       let verified = 0;
@@ -47,10 +48,12 @@ function fixture(mode, failedStep, error) {
       return { outcome: 'verified', verified };
     },
     connect: jest.fn(),
-    write: jest.fn(),
+    write: jest.fn(async (id, value) => {
+      values[id] = id === 'strategy' ? ['Internal', 'External'][value] : Number(value);
+    }),
     close: jest.fn(),
     cache: { entries: new Map() },
-    query: jest.fn(),
+    query: jest.fn(async (id) => values[id]),
   };
   if (failedStep === 0) conn.connect.mockRejectedValue(error);
   if (failedStep > 0) {
@@ -64,7 +67,7 @@ function fixture(mode, failedStep, error) {
     setStoreValue: jest.fn(),
     unsetWarning: jest.fn(),
     setWarning: jest.fn(),
-    homey: { __: (key) => key },
+    homey: { __: (key) => key, setTimeout: jest.fn(), clearTimeout: jest.fn() },
     getData: () => ({ id: 'battery' }),
     getSetting: (key) => settings[key],
     readControlSoc: async () => 50,
@@ -73,7 +76,7 @@ function fixture(mode, failedStep, error) {
   });
   decideBatteryMode.mockReturnValue({ mode, intervalIndex: -1 });
   const host = Object.assign(new Optimizer(), {
-    homey: { __: (key) => key },
+    homey: { __: (key) => key, setTimeout: jest.fn(), clearTimeout: jest.fn() },
     log: jest.fn(),
     error: jest.fn(),
     getCapabilityValue: () => true,

@@ -523,6 +523,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
 }
 
 module.exports = {
+  belowGridTarget: (host, value) => canGridCharge(value, gridTarget(host)),
   cancelKickstart,
   checkActiveSoc,
   sampleSoc,
