@@ -1555,6 +1555,14 @@ describe('Energy Optimizer tile', function() {
     expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
   });
 
+  test("clears retained Homey warning only after verified control on upgrade", async () => {
+    const { boot, store, conn } = fixture();
+    store.set("optimizer_enabled", true);
+    const { host } = await boot();
+    expect(host.unsetWarning).toHaveBeenCalledTimes(1);
+    expect(host.unsetWarning.mock.invocationCallOrder[0]).toBeGreaterThan(conn.query.mock.invocationCallOrder[5]);
+  });
+
   test('tile ON reasserts unchanged target after Flow and external changes, OFF releases once', async function() {
     const {
       boot, battery, conn, store, values,

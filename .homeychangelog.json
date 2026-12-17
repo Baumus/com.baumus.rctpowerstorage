@@ -1,4 +1,8 @@
 {
+  "4.6.1": {
+    "en": "Clear a retained optimizer warning after confirmed inverter reconciliation on upgrade.",
+    "de": "Entfernt eine alte Optimierer-Warnung nach bestätigtem Wechselrichterabgleich beim Update."
+  },
   "1.0.0": {
     "en": "initial release"
   },

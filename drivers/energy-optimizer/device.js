@@ -232,6 +232,8 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.cancelControl();
     this.controlledBattery = null;
     this.releasePending = false;
+    // Homey retains device warnings across upgrades, unlike releasePending.
+    this.confirmWarningAfterBoot = true;
     this.reconciling = false;
     this.cleanup = null;
     this.log('Energy Optimizer Device has been initialized');
@@ -607,7 +609,10 @@ class EnergyOptimizerDevice extends RCTDevice {
       if (!this.isDeleting) {
         if (this.getStoreValue('controlled_battery')) await this.unsetStoreValue('controlled_battery');
         if (epoch !== this.controlEpoch) return;
-        if (this.releasePending) await this.unsetWarning();
+        if (this.releasePending || this.confirmWarningAfterBoot) {
+          await this.unsetWarning();
+          this.confirmWarningAfterBoot = false;
+        }
       }
       if (epoch !== this.controlEpoch) return;
       this.controlledId = null;
@@ -1024,8 +1029,9 @@ class EnergyOptimizerDevice extends RCTDevice {
     };
     const applied = await batteryModeService.applyBatteryMode(this, batteryDevice, decision, control);
     if (applied && current()) this.clearRecheck();
-    if (applied && current() && this.releasePending) {
+    if (applied && current() && (this.releasePending || this.confirmWarningAfterBoot)) {
       await this.unsetWarning();
+      this.confirmWarningAfterBoot = false;
       this.releasePending = false;
     }
     return applied && current();
