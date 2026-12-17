@@ -1,5 +1,7 @@
 'use strict';
 
+const evidence = require('./charge-evidence');
+
 const policy = require('../../../lib/settings-policy');
 
 const { BATTERY_MODE } = require('../strategy-execution-core');
@@ -209,12 +211,15 @@ function getCurrentAction(host, strategy, now, activeChargeInterval, activeDisch
   }
   const mode = host.lastBatteryMode || BATTERY_MODE.IDLE;
 
-  if (mode === BATTERY_MODE.CHARGE || activeChargeInterval) {
+  const slot = host.delivery;
+  const phase = evidence.state(slot, now.getTime());
+  if (phase || mode === BATTERY_MODE.CHARGE || activeChargeInterval) {
+    const status = phase || 'planned';
     return {
-      key: 'charging',
-      title: translate(host, 'dashboard.current_action.charging.title', 'Batterie laedt aus dem Netz'),
-      detail: translate(host, 'dashboard.current_action.charging.detail', 'Gerade laeuft ein geplantes guenstiges Ladefenster.'),
-      tone: 'positive',
+      key: phase === 'measured' ? 'charging' : status,
+      title: host.homey.__(evidence.key(slot, status)),
+      detail: host.homey.__(`status.evidence_${status}`),
+      tone: phase === 'measured' ? 'positive' : 'neutral',
     };
   }
 
@@ -345,8 +350,8 @@ function getEnergyFlowSummary(host, optimizerEnabled) {
         ? translate(host, 'dashboard.energy_flow.solar_charging.detail_exporting', 'Es ist Solarueberschuss vorhanden, die Batterie nimmt einen Teil davon auf.')
         : translate(host, 'dashboard.energy_flow.solar_charging.detail', 'Solarproduktion wird gerade in die Batterie verschoben.');
     } else {
-      title = translate(host, 'dashboard.energy_flow.grid_charging.title', 'Netz laedt die Batterie');
-      detail = translate(host, 'dashboard.energy_flow.grid_charging.detail', 'Der aktuelle Netzbezug enthaelt aktive Batterieladung aus dem geplanten Ladefenster.');
+      title = translate(host, 'dashboard.energy_flow.grid_charging.title', 'Batterie lädt');
+      detail = translate(host, 'dashboard.energy_flow.grid_charging.detail', 'Die Batterie nimmt Leistung auf. Daraus allein lässt sich die Stromquelle nicht bestimmen.');
     }
   } else if (batteryDirection === 'discharging') {
     title = solarActive
@@ -418,6 +423,10 @@ function buildDashboardSummary(host, strategyOverride = null) {
     || Number.isFinite(host.liveEnergyState.batteryPowerW)
   ));
 
+  const currentAction = getCurrentAction(host, strategy, now, activeChargeInterval, activeDischargeInterval, optimizerEnabled);
+  let currentReason = getCurrentReason(host, strategy, activeChargeInterval, activeDischargeInterval, optimizerEnabled);
+  if (['charging', 'requested', 'unconfirmed', 'planned'].includes(currentAction.key)) currentReason = currentAction.detail;
+  if (strategy.previewOnly && optimizerEnabled) currentReason = host.homey.__('status.plan_waiting');
   return {
     timeZone: policy.zone(host),
     roundTripPercent: Number.isFinite(host.normalizedEfficiencyLoss) ? 100 * (1 - host.normalizedEfficiencyLoss) ** 2 : null,
@@ -428,8 +437,8 @@ function buildDashboardSummary(host, strategyOverride = null) {
       planExecutionActive: optimizerEnabled && !strategy.previewOnly && !strategy.invalid && Array.isArray(strategy.chargeIntervals),
       hasLiveMeasurements,
     },
-    currentAction: getCurrentAction(host, strategy, now, activeChargeInterval, activeDischargeInterval, optimizerEnabled),
-    currentReason: strategy.previewOnly ? host.homey.__('status.plan_waiting') : getCurrentReason(host, strategy, activeChargeInterval, activeDischargeInterval, optimizerEnabled),
+    currentAction,
+    currentReason,
     nextAction: getNextAction(host, strategy, now, optimizerEnabled),
     energyFlow: getEnergyFlowSummary(host, optimizerEnabled),
     chargePlan: (function buildChargePlanSummary() {

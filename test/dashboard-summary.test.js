@@ -1,3 +1,5 @@
+/* eslint-env jest */
+
 'use strict';
 
 const de = require('../locales/de.json');
@@ -23,8 +25,8 @@ function createHost(overrides = {}) {
   };
 }
 
-describe('dashboard summary service', () => {
-  it('summarizes an active cheap charging window', () => {
+describe('dashboard summary service', function() {
+  it('summarizes an active cheap charging window', function() {
     const host = createHost({
       lastBatteryMode: BATTERY_MODE.CHARGE,
       _dashboardSummaryNow: new Date('2026-04-29T10:05:00.000Z'),
@@ -36,8 +38,12 @@ describe('dashboard summary service', () => {
         updatedAt: '2026-04-29T10:05:00.000Z',
       },
       savingsHistory: {
-        '2026-04-29': { dayKey: '2026-04-29', realizedSavingsEur: 0.42, dischargedKWh: 3, eventCount: 2, updatedAt: '2026-04-29T10:00:00.000Z' },
-        '2026-03-15': { dayKey: '2026-03-15', realizedSavingsEur: 0.35, dischargedKWh: 2, eventCount: 1, updatedAt: '2026-03-15T18:00:00.000Z' },
+        '2026-04-29': {
+          dayKey: '2026-04-29', realizedSavingsEur: 0.42, dischargedKWh: 3, eventCount: 2, updatedAt: '2026-04-29T10:00:00.000Z',
+        },
+        '2026-03-15': {
+          dayKey: '2026-03-15', realizedSavingsEur: 0.35, dischargedKWh: 2, eventCount: 1, updatedAt: '2026-03-15T18:00:00.000Z',
+        },
       },
     });
 
@@ -70,9 +76,9 @@ describe('dashboard summary service', () => {
 
     const summary = buildDashboardSummary(host, strategy);
 
-    expect(summary.currentAction.key).toBe('charging');
-    expect(summary.currentAction.title).toBe('Batterie lädt aus dem Netz');
-    expect(summary.currentReason).toMatch(/günstigen Ladefenster/);
+    expect(summary.currentAction.key).toBe('planned');
+    expect(summary.currentAction.title).toBe('Netzladung geplant');
+    expect(summary.currentReason).toMatch(/noch nicht bestätigt/);
     expect(summary.nextAction.key).toBe('next-charge-window');
     expect(summary.chargePlan.hasPlan).toBe(true);
     expect(summary.chargePlan.totalEnergyKWh).toBeCloseTo(4.2, 6);
@@ -82,14 +88,14 @@ describe('dashboard summary service', () => {
     expect(summary.savings.todayForecastEur).toBeCloseTo(1.85, 6);
     expect(summary.savings.realized.currentMonthEur).toBeCloseTo(0.42, 6);
     expect(summary.savings.realized.last365DaysEur).toBeCloseTo(0.77, 6);
-    expect(summary.energyFlow.title).toBe('Netz lädt die Batterie');
+    expect(summary.energyFlow.title).toBe('Batterie lädt');
     expect(summary.energyFlow.grid).toBe('importing');
     expect(summary.energyFlow.battery).toBe('charging');
     expect(summary.battery.freeCapacityToTargetKWh).toBeCloseTo(3.3, 6);
     expect(summary.battery.aboveTargetDeltaPercent).toBe(0);
   });
 
-  it('normalizes battery capacity when current soc is above target', () => {
+  it('normalizes battery capacity when current soc is above target', function() {
     const host = createHost({
       lastBatteryMode: BATTERY_MODE.CONSTANT,
       _dashboardSummaryNow: new Date('2026-04-29T18:00:00.000Z'),
@@ -126,7 +132,7 @@ describe('dashboard summary service', () => {
     expect(summary.battery.energyPriceIsEstimated).toBe(true);
   });
 
-  it('describes live solar export when no battery flow is active', () => {
+  it('describes live solar export when no battery flow is active', function() {
     const host = createHost({
       lastBatteryMode: BATTERY_MODE.CONSTANT,
       _dashboardSummaryNow: new Date('2026-04-29T13:00:00.000Z'),
@@ -159,7 +165,7 @@ describe('dashboard summary service', () => {
     expect(summary.energyFlow.battery).toBe('idle');
   });
 
-  it('describes solar-only house supply when battery power is within deadband', () => {
+  it('describes solar-only house supply when battery power is within deadband', function() {
     const host = createHost({
       lastBatteryMode: BATTERY_MODE.NORMAL,
       _dashboardSummaryNow: new Date('2026-04-29T12:30:00.000Z'),
@@ -193,7 +199,7 @@ describe('dashboard summary service', () => {
     expect(summary.energyFlow.grid).toBe('balanced');
   });
 
-  it('shows the next discharge phase when it starts before the next charge window', () => {
+  it('shows the next discharge phase when it starts before the next charge window', function() {
     const host = createHost({
       lastBatteryMode: BATTERY_MODE.CONSTANT,
       _dashboardSummaryNow: new Date('2026-04-29T13:00:00.000Z'),
@@ -232,7 +238,7 @@ describe('dashboard summary service', () => {
     expect(summary.planHorizon.endsAt).toBe('2026-04-29T18:15:00.000Z');
   });
 
-  it('reports optimizer-disabled state without reusing stale optimizer mode as current action', () => {
+  it('reports optimizer-disabled state without reusing stale optimizer mode as current action', function() {
     const host = createHost({
       lastBatteryMode: BATTERY_MODE.CONSTANT,
       getCapabilityValue: jest.fn((capability) => (capability === 'onoff' ? false : null)),
@@ -278,7 +284,7 @@ describe('dashboard summary service', () => {
     expect(summary.energyFlow.optimizerEnabled).toBe(false);
   });
 });
-it('distinguishes a failed solve from an uneconomic window', () => {
+it('distinguishes a failed solve from an uneconomic window', function() {
   const summary = buildDashboardSummary(createHost(), { invalid: true, chargeIntervals: [], dischargeIntervals: [] });
   expect(summary.currentReason).toBe('Ladeplan konnte nicht berechnet werden.');
 });

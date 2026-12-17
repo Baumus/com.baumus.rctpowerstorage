@@ -1,5 +1,7 @@
 'use strict';
 
+const evidence = require('./charge-evidence');
+
 const { BATTERY_MODE } = require('../strategy-execution-core');
 
 /**
@@ -21,10 +23,13 @@ async function applyBatteryMode(host, batteryDevice, decision, control) {
       if (typeof batteryDevice.enableGridCharging === 'function') {
         if (!await batteryDevice.enableGridCharging(control)) return false;
         host.log('   ✓ enableGridCharging() completed successfully');
-        await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__('status.grid_charging'));
+        const slot = decision.slot || host.delivery;
+        if (slot?.charge && host.delivery !== slot) return false;
+        const phase = evidence.state(slot) || 'requested';
+        await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__(evidence.key(slot, phase)));
 
         if (lastMode !== mode) {
-          await host.logBatteryModeChange(mode, priceInfo);
+          await host.logBatteryModeChange(slot?.reserve ? 'RESERVE' : mode, priceInfo);
         }
       } else {
         throw new Error('Battery device does not have enableGridCharging method');

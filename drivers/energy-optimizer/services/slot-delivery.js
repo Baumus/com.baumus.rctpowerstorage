@@ -1,5 +1,7 @@
 'use strict';
 
+const evidence = require('./charge-evidence');
+
 const { INTERVAL_MINUTES } = require('../constants');
 
 const SAMPLE_MS = 5000;
@@ -60,6 +62,7 @@ async function settle(host, slot, reason, released = false) {
   };
   host.log('Slot delivery', report);
   if (charge && !released) await slot.handback(host, epoch, reason);
+  if (current() && charge && slot.running && !slot.measured) evidence.warn(host, slot);
   if (!current() || host.releasePending) return;
   // Replan only. A reduced delivery is not a request for another dispatch.
   if (Math.abs(grid - budget) > Number.EPSILON || Math.abs(out - demand) > Number.EPSILON
@@ -90,6 +93,11 @@ function schedule(host, slot) {
         return;
       }
       account(slot, sample);
+      try {
+        evidence.observe(host, slot, sample);
+      } catch (error) {
+        host.error('Charge observation failed', error);
+      }
     } catch (error) {
       if (host.delivery !== slot) return;
       host.error('Meter unavailable', error);
@@ -108,6 +116,7 @@ function schedule(host, slot) {
   slot.verified = () => {
     if (host.delivery !== slot || slot.running) return;
     slot.running = true;
+    slot.unconfirmedSince = Date.now();
     slot.at = Date.now();
     slot.timer = host.homey.setTimeout(() => poll().catch(fail),
       Math.min(SAMPLE_MS, Math.max(1, Math.floor((slot.deadline - slot.at) / 2))));

@@ -1,4 +1,8 @@
 {
+  "4.7.5": {
+    "en": "Separate grid charge requests from measured delivery, flag unconfirmed charging, identify reserve charging and improve plan details and icons. Check battery tower readings before control.",
+    "de": "Ladeanforderung und Messung getrennt, Warnung bei unbestätigter Netzladung, Reserveladung gekennzeichnet, Plandetails und Symbole überarbeitet. Prüfung der Batterietürme vor der Steuerung."
+  },
   "4.7.4": {
     "en": "Recheck reserve charging when measurements recover during a preview, without repeating a grid attempt.",
     "de": "Nach Rückkehr gültiger Messwerte wird die Reserveladung auch während der Vorschau erneut geprüft, ohne einen Netzladeversuch zu wiederholen."

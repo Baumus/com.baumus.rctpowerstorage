@@ -32,8 +32,11 @@ function source(Driver, register, watts, interval) {
     conn: {
       cache,
       close: jest.fn(),
-      query: async () => 0,
+      query: async (reg) => (reg === Identifier.BATTERY_SYSTEM_TOWER_COUNT ? 1 : 0),
       queryFloat32: async ({ id }) => {
+        if (id === Identifier.BATTERY_TOWER_1_CAPACITY_AH.id) return 50;
+        if (id === Identifier.BATTERY_TOWER_1_VOLTAGE.id) return 200;
+        if (id === Identifier.BATTERY_TOWER_1_SOC.id) return 0.5;
         if (!cache.get(id)[1]) cache.put({ id, float32: () => (id === register.id ? watts : 0) });
         return cache.entries.get(id).dg.float32();
       },

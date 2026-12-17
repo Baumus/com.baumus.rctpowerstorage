@@ -6,106 +6,49 @@
     <title>Energy Optimizer Dashboard</title>
     <script type="text/javascript" src="/homey.js" data-origin="settings"></script>
     <style>
-        .status-item {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 12px;
-            background: var(--homey-background-highlight);
-            border-radius: 8px;
+        .plan-detail { line-height: 1.45; --rule: 1px solid var(--homey-divider, rgba(128,128,128,.32)) }
+        .plan-detail dl { margin: 0 }
+        .plan-detail dt, .plan-detail p, .plan-detail .rate {
+            color: var(--homey-text-secondary, inherit); font-size: .875rem;
         }
-        
-        .status-item.active {
-            border-left: 4px solid var(--homey-text-highlight);
+        .plan-detail dd { margin: 0; font-weight: 600 }
+        .plan-detail p { margin: .35rem 0 }
+        .plan-detail .plan-grid {
+            display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: .75rem; background: var(--homey-background-highlight, rgba(128,128,128,.08));
+            padding: .875rem; border-radius: .75rem;
         }
-        
-        .status-item.charging {
-            border-left: 4px solid #FFA500;
+        .plan-grid > div { display: flex; flex-direction: column; justify-content: space-between }
+        .plan-grid dd { font-size: 1.0625rem; margin-top: .2rem }
+        .plan-detail section { padding-block: 1rem; border-bottom: var(--rule) }
+        .plan-detail h3 {
+            display: flex; align-items: center; justify-content: space-between;
+            gap: .5rem; margin: 0 0 .5rem; font-size: 1.05rem;
         }
-        
-        .status-label {
-            font-weight: 500;
-            color: var(--homey-text-secondary);
+        .plan-detail .count {
+            padding: .125rem .625rem; border-radius: 1rem; font-size: .875rem;
+            background: var(--homey-background-highlight, rgba(128,128,128,.12));
         }
-        
-        .status-value {
-            font-weight: 600;
-            color: var(--homey-text);
+        .plan-detail .pair {
+            display: flex; flex-wrap: wrap; align-items: baseline;
+            justify-content: space-between; gap: .125rem .75rem; padding-block: .35rem;
         }
-        
-        .info-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-            gap: 12px;
+        .plan-detail .total { border-top: var(--rule); margin-top: .35rem; padding-top: .65rem }
+        .plan-detail .total dt { font-weight: 600; color: inherit }
+        .plan-detail .total dd { font-size: 1.1rem }
+        .plan-detail .interval {
+            display: grid; grid-template-columns: 1fr auto; gap: .2rem .5rem;
+            border-top: var(--rule); padding-block: .65rem; font-size: .9375rem;
         }
-        
-        .info-item {
-            text-align: center;
-            padding: 16px;
-            background: var(--homey-background-highlight);
-            border-radius: 8px;
-        }
-        
-        .info-value {
-            font-size: 24px;
-            font-weight: 700;
-            color: var(--homey-text-highlight);
-            margin-bottom: 4px;
-        }
-        
-        .info-label {
-            font-size: 11px;
-            color: var(--homey-text-secondary);
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
+        .plan-detail .interval span:last-child { grid-column: 1 / -1; font-size: .875rem }
+        .plan-detail details summary { color: var(--homey-text-highlight, inherit); min-height: 1.5rem }
+        .plan-detail .paused { margin-bottom: .75rem; border-inline-start: .2rem solid; padding-inline-start: .75rem }
+        @media (min-width: 640px) {
+            .plan-detail .plan-grid { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+            .plan-detail .interval { grid-template-columns: 1fr 2fr auto; align-items: baseline }
+            .plan-detail .interval span:last-child { grid-column: 2; grid-row: 1 }
         }
 
-        .timeline {
-            margin-top: 12px;
-        }
-        
-        .timeline-item {
-            display: flex;
-            align-items: center;
-            padding: 10px;
-            margin-bottom: 8px;
-            background: var(--homey-background-highlight);
-            border-radius: 6px;
-            border-left: 3px solid var(--homey-divider);
-        }
-        
-        .timeline-item.cheap {
-            border-left-color: var(--homey-text-highlight);
-        }
-        
-        .timeline-item.expensive {
-            border-left-color: #ff4444;
-        }
-        
-        .timeline-time {
-            font-weight: 600;
-            min-width: 120px;
-            font-size: 13px;
-            color: var(--homey-text);
-        }
-        
-        .timeline-price {
-            flex: 1;
-            text-align: center;
-            color: var(--homey-text-secondary);
-            font-size: 13px;
-        }
-        
-        .timeline-action {
-            font-weight: 500;
-            font-size: 13px;
-            color: var(--homey-text-highlight);
-        }
-        
-        .timeline-action.discharge {
-            color: #ff4444;
-        }
-        
         .chart-container {
             margin-top: 16px;
             height: 240px;
@@ -306,66 +249,6 @@
             margin: 16px 0 8px 0;
         }
 
-        .planner-section {
-            margin-top: 18px;
-            padding: 18px;
-            border-radius: 12px;
-            border: 1px solid var(--homey-divider);
-            background: linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(0, 0, 0, 0.03));
-        }
-
-        .planner-section:first-child {
-            margin-top: 0;
-        }
-
-        .planner-section-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            gap: 12px;
-            margin-bottom: 14px;
-        }
-
-        .planner-section-kicker {
-            margin: 0 0 4px 0;
-            font-size: 11px;
-            text-transform: uppercase;
-            letter-spacing: 0.08em;
-            color: var(--homey-text-secondary);
-        }
-
-        .planner-section-heading {
-            margin: 0;
-            font-size: 16px;
-            font-weight: 700;
-            color: var(--homey-text);
-        }
-
-        .planner-section-note {
-            margin: 6px 0 0 0;
-            font-size: 13px;
-            line-height: 1.45;
-            color: var(--homey-text-secondary);
-        }
-
-        .planner-badge {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-            min-width: 44px;
-            padding: 8px 12px;
-            border-radius: 999px;
-            background: rgba(0, 160, 255, 0.12);
-            color: var(--homey-text-highlight);
-            font-size: 12px;
-            font-weight: 700;
-        }
-
-        .planner-stack {
-            display: grid;
-            gap: 12px;
-        }
-        
         .empty-state {
             text-align: center;
             padding: 60px 20px;
@@ -381,32 +264,6 @@
         @media (max-width: 720px) {
             .chart-legend {
                 grid-template-columns: 1fr;
-            }
-
-            .planner-section-header {
-                flex-direction: column;
-                align-items: flex-start;
-            }
-
-            .info-grid {
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-            }
-
-            .status-item,
-            .timeline-item {
-                align-items: flex-start;
-                flex-direction: column;
-                gap: 6px;
-            }
-
-            .status-value,
-            .timeline-price,
-            .timeline-action {
-                text-align: left;
-            }
-
-            .timeline-time {
-                min-width: 0;
             }
 
             .chart-container {
@@ -426,22 +283,6 @@
 
         @media (max-width: 480px) {
             .chart-legend-item {
-                padding: 12px;
-            }
-
-            .planner-section {
-                padding: 14px;
-            }
-
-            .info-grid {
-                grid-template-columns: 1fr;
-            }
-
-            .info-value {
-                font-size: 20px;
-            }
-
-            .timeline-item {
                 padding: 12px;
             }
 
@@ -486,7 +327,6 @@
             .overview .slot { grid-template-columns: 1fr auto }
             .overview .slot > div { grid-row: span 2 }
             .overview .source { justify-self: end }
-            .timeline-item, .status-item { flex-wrap: wrap }
         }
     </style>
 </head>
@@ -518,7 +358,7 @@
                     </div>
                     <div id="chartLegend" class="chart-legend"></div>
             </details>
-            <details><summary id="details"></summary>
+            <details class="plan-detail"><summary id="details"></summary>
                 <div id="statsContainer"></div>
                 <div id="timelineContainer"></div>
             </details>
@@ -649,7 +489,7 @@
                 dashboardSummary = result?.dashboardSummary;
                 priceCache = (result?.priceCache || []).filter(p => Number.isFinite(p?.total));
                 renderDashboardSummary(device, dashboardSummary);
-                renderStats(strategy, dashboardSummary);
+                renderStats(strategy, dashboardSummary, device);
                 renderPriceChart(strategy, priceCache, dashboardSummary, device);
                 renderTimeline(strategy, dashboardSummary, device);
                 el('loading').textContent = result ? '' : label('failed');
@@ -803,57 +643,44 @@
             return [];
         }
         
-        function renderStats(strategy, summary) {
-            const uiState = getOptimizerUiState(null, summary);
-            const chargeIntervals = strategy.chargeIntervals?.length || 0;
-            const expensiveIntervals = getDischargeIntervals(strategy).length;
-            const avgPrice = Number.isFinite(strategy.avgPrice) ? strategy.avgPrice.toFixed(4) : '-';
-            const neededKWh = Number.isFinite(strategy.neededKWh) ? strategy.neededKWh.toFixed(2) : '-';
-            const forecastedDemand = Number.isFinite(strategy.forecastedDemand) ? strategy.forecastedDemand.toFixed(2) : '-';
-            const freeCapacity = Number.isFinite(summary?.battery?.freeCapacityToTargetKWh)
-                ? Number(summary.battery.freeCapacityToTargetKWh).toFixed(2)
-                : '-';
-            
-            const html = `
-                <div class="info-grid">
-                    ${uiState.planPaused ? `
-                    <div class="info-item">
-                        <div class="info-value">${t('settings_page.stats.paused', 'Pausiert')}</div>
-                        <div class="info-label">${t('settings_page.stats.optimizer_state', 'Optimizer-Status')}</div>
-                    </div>
-                    ` : ''}
-                    <div class="info-item">
-                        <div class="info-value">${chargeIntervals}</div>
-                        <div class="info-label">${t(uiState.planPaused ? 'settings_page.stats.planned_charge_slots' : 'settings_page.stats.charge_slots', uiState.planPaused ? 'Planned Charge Slots' : 'Charge Slots')}</div>
-                    </div>
-                    <div class="info-item">
-                        <div class="info-value">${expensiveIntervals}</div>
-                        <div class="info-label">${t(uiState.planPaused ? 'settings_page.stats.planned_expensive_periods' : 'settings_page.stats.expensive_periods', uiState.planPaused ? 'Planned Exp. Periods' : 'Exp. Periods')}</div>
-                    </div>
-                    <div class="info-item">
-                        <div class="info-value">${avgPrice}</div>
-                        <div class="info-label">${t(uiState.planPaused ? 'settings_page.stats.plan_avg_price' : 'settings_page.stats.avg_price', uiState.planPaused ? 'Plan Avg €/kWh' : 'Avg €/kWh')}</div>
-                    </div>
-                    <div class="info-item">
-                        <div class="info-value">${freeCapacity}</div>
-                        <div class="info-label">${t(uiState.planPaused ? 'settings_page.stats.last_free_capacity' : 'settings_page.stats.free_capacity', uiState.planPaused ? 'Last Free kWh To Target' : 'Free kWh To Target')}</div>
-                    </div>
-                    ${neededKWh !== '-' ? `
-                    <div class="info-item">
-                        <div class="info-value">${neededKWh}</div>
-                        <div class="info-label">${t('settings_page.stats.planned_charge', 'Planned Charge kWh')}</div>
-                    </div>
-                    ` : ''}
-                    ${forecastedDemand !== '-' ? `
-                    <div class="info-item">
-                        <div class="info-value">${forecastedDemand}</div>
-                        <div class="info-label">${t('settings_page.stats.forecast_demand', 'Forecast Demand kWh')}</div>
-                    </div>
-                    ` : ''}
-                </div>
-            `;
-            
-            document.getElementById('statsContainer').innerHTML = html;
+        function planLabels() {
+            return locale?.startsWith('de') ? {
+                charge: 'Ladeintervalle', use: 'Teure Intervalle', average: 'Ø Strompreis',
+                capacity: 'Frei bis zum Ziel', energy: 'Geplante Ladung', demand: 'Bedarfsprognose',
+                costs: 'Kostenprognose', more: 'Weitere Intervalle', grid: 'Netz', solar: 'Solar',
+                batteryPrice: 'Ø Speicherpreis', estimated: 'Geschätzter Speicherpreis',
+                plannedPrice: 'Ø Ladepreis im Plan',
+            } : {
+                charge: 'Charging intervals', use: 'Peak intervals', average: 'Avg. power price',
+                capacity: 'Space to target', energy: 'Planned charge', demand: 'Forecast demand',
+                costs: 'Cost forecast', more: 'More intervals', grid: 'Grid', solar: 'Solar',
+                batteryPrice: 'Avg. stored energy price', estimated: 'Estimated stored energy price',
+                plannedPrice: 'Avg. planned charge price',
+            };
+        }
+
+        function planNumber(value, digits = 2, unit = '') {
+            if (!Number.isFinite(value)) return '—';
+            return value.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits })
+                + (unit ? ' ' + unit : '');
+        }
+
+        function renderStats(strategy, summary, device) {
+            const copy = planLabels();
+            const metrics = [
+                [copy.charge, strategy.chargeIntervals?.length || strategy.chargeDisplayEntries?.length || 0],
+                [copy.use, getDischargeIntervals(strategy).length],
+                [copy.average, planNumber(strategy.avgPrice, 4, '€/kWh')],
+                [copy.capacity, planNumber(summary?.battery?.freeCapacityToTargetKWh, 2, 'kWh')],
+            ];
+            if (Number.isFinite(strategy.neededKWh)) metrics.push([copy.energy, planNumber(strategy.neededKWh, 2, 'kWh')]);
+            if (Number.isFinite(strategy.forecastedDemand)) metrics.push([copy.demand, planNumber(strategy.forecastedDemand, 2, 'kWh')]);
+            const paused = getOptimizerUiState(device, summary).planPaused;
+            el('statsContainer').innerHTML = `
+                ${paused ? `<div class="paused"><b>${t('settings_page.timeline.optimizer_paused')}</b>
+                    <p>${t('settings_page.timeline.optimizer_paused_note')}</p></div>` : ''}
+                <dl class="plan-grid">${metrics.map(([name, value]) =>
+                    `<div><dt>${name}</dt><dd>${value}</dd></div>`).join('')}</dl>`;
         }
 
         function renderPriceLegend(summary, device) {
@@ -1103,7 +930,7 @@
         function describeBatterySupport(demandKWh) {
             if (typeof demandKWh === 'number' && Number.isFinite(demandKWh) && demandKWh > 0) {
                 return formatText('settings_page.timeline.battery_support_with_demand', {
-                    demand: demandKWh.toFixed(2),
+                    demand: planNumber(demandKWh),
                 }, '🔋 Batterie versorgt das Haus ({demand} kWh)');
             }
 
@@ -1111,335 +938,111 @@
         }
         
         function renderTimeline(strategy, summary, device) {
-            const container = document.getElementById('timelineContainer');
-            const uiState = getOptimizerUiState(device, summary);
-
-            const safeToFixed = (value, digits, fallback = '-') => {
-                if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
-                return value.toFixed(digits);
-            };
-
-            const dischargeIntervals = getDischargeIntervals(strategy);
-            const hasChargeIntervals = !!(strategy?.chargeIntervals && strategy.chargeIntervals.length > 0);
-            const hasBatteryStatus = Number.isFinite(strategy?.batteryStatus?.currentSoc);
-            
-            if (!strategy || (!hasChargeIntervals && dischargeIntervals.length === 0 && !hasBatteryStatus)) {
-                container.innerHTML = `<div class="no-data">${t('settings_page.timeline.no_plan', 'Aktuell gibt es noch keinen Optimierungsplan fuer Laden oder Batterienutzung.')}</div>`;
+            const container = el('timelineContainer');
+            const copy = planLabels();
+            const tr = (key, vars) => formatText('settings_page.timeline.' + key, vars);
+            const pair = (name, value, total = false) =>
+                `<div class="pair${total ? ' total' : ''}"><dt>${name}</dt><dd>${value}</dd></div>`;
+            const energy = value => planNumber(value, 2, 'kWh');
+            const price = value => planNumber(value, 4, '€/kWh');
+            const money = value => planNumber(value, 2, '€');
+            const charges = strategy?.chargeDisplayEntries?.length
+                ? strategy.chargeDisplayEntries : strategy?.chargeIntervals || [];
+            const usage = getDischargeIntervals(strategy);
+            const bat = strategy?.batteryStatus;
+            const costs = strategy?.economics;
+            const planned = strategy?.plannedCharging;
+            const forecast = [costs?.importCostEur, costs?.exportRevenueEur, costs?.optimizedCost].every(Number.isFinite);
+            if (!charges.length && !usage.length && !Number.isFinite(bat?.currentSoc) && !forecast) {
+                container.innerHTML = `<p>${tr('no_plan')}</p>`;
                 return;
             }
-            
+
             let html = '';
-
-            if (uiState.planPaused) {
-                html += `
-                    <div class="planner-section">
-                        <div class="planner-section-header">
-                            <div>
-                                <div class="planner-section-kicker">${t('settings_page.timeline.planner_kicker_status', 'Systemstatus')}</div>
-                                <h3 class="planner-section-heading">${t('settings_page.timeline.optimizer_paused', 'Optimizer ist pausiert')}</h3>
-                                <p class="planner-section-note">${t('settings_page.timeline.optimizer_paused_note', 'Die folgenden Planwerte stammen aus der letzten Berechnung und werden aktuell nicht automatisch ausgefuehrt.')}</p>
-                            </div>
-                        </div>
-                    </div>
-                `;
+            if (forecast) {
+                html += `<section><h3>${copy.costs}</h3><dl>
+                    ${pair(tr('import_forecast'), money(costs.importCostEur))}
+                    ${pair(tr('export_forecast'), money(costs.exportRevenueEur))}
+                    ${pair(tr('net_forecast'), money(costs.optimizedCost), true)}
+                </dl></section>`;
             }
-            
-            // Battery Status Section (NEW)
-            if (strategy.batteryStatus) {
-                const bat = strategy.batteryStatus;
-                const socPercent = safeToFixed((bat.currentSoc || 0) * 100, 1);
-                const targetPercent = safeToFixed(Number.isFinite(bat.targetSoc) ? bat.targetSoc * 100 : NaN, 1);
-                const availableKWh = safeToFixed(bat.availableCapacity, 2);
-                const storedKWh = safeToFixed(bat.storedKWh, 2);
-                const batteryFull = (typeof bat.currentSoc === 'number' && typeof bat.targetSoc === 'number')
-                    ? bat.currentSoc >= bat.targetSoc
-                    : false;
-                
-                html += `
-                    <div class="planner-section">
-                        <div class="planner-section-header">
-                            <div>
-                                <div class="planner-section-kicker">${t('settings_page.timeline.planner_kicker_overview', 'Planübersicht')}</div>
-                                <h3 class="planner-section-heading">${t('settings_page.timeline.battery_and_costs', 'Batterie und Energiekosten')}</h3>
-                                <p class="planner-section-note">${t('settings_page.timeline.battery_and_costs_note', 'Die wichtigsten Speicher- und Kostendaten für den aktuellen Optimierungsplan.')}</p>
-                            </div>
-                        </div>
-                        <div class="planner-stack">
-                    <div class="status-item ${batteryFull ? 'charging' : 'active'}" style="margin-bottom: 16px;">
-                        <div style="width: 100%;">
-                            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-                                <span class="status-label">${t('settings_page.timeline.charge_level', 'Ladestand')}:</span>
-                                <span class="status-value">${formatText('settings_page.timeline.charge_level_value', {
-                                    current: socPercent,
-                                    target: targetPercent,
-                                }, '{current}% (Target: {target}%)')}</span>
-                            </div>
-                            <div style="display: flex; justify-content: space-between; margin-bottom: 8px;">
-                                <span class="status-label">${t('settings_page.timeline.stored_energy', 'Gespeicherte Energie')}:</span>
-                                <span class="status-value">${storedKWh} kWh</span>
-                            </div>
-                            <div style="display: flex; justify-content: space-between;">
-                                <span class="status-label">${t('settings_page.timeline.free_capacity', 'Freier Ladeplatz bis Ziel')}:</span>
-                                <span class="status-value">${availableKWh} kWh ${batteryFull ? t('settings_page.timeline.target_reached_warning', '⚠️ Batterie liegt bereits am Zielwert') : ''}</span>
-                            </div>
-                        </div>
-                    </div>
-                `;
-                
-                // Display battery energy cost information
-                if (bat.energyCost) {
-                    const cost = bat.energyCost;
-                    const isEstimated = cost.isEstimated || false;
-                    const trackedKWh = (typeof cost.trackedKWh === 'number' && Number.isFinite(cost.trackedKWh)) ? cost.trackedKWh : 0;
-                    const unknownKWh = (typeof cost.unknownKWh === 'number' && Number.isFinite(cost.unknownKWh)) ? cost.unknownKWh : 0;
-                    const hasMixedData = trackedKWh > 0.01 && unknownKWh > 0.01;
-                    
-                    let label = '💰 Avg. Battery Energy Cost:';
-                    let subtitle = '';
-                    
-                    if (hasMixedData) {
-                        label = t('settings_page.timeline.avg_battery_energy_cost_measured_label', '💰 Durchschnittlicher Energiepreis in der Batterie:');
-                        subtitle = formatText('settings_page.timeline.mixed_subtitle', {
-                            tracked: safeToFixed(trackedKWh, 2),
-                            unknown: safeToFixed(unknownKWh, 2),
-                            unknownPrice: safeToFixed(cost.unknownAvgPrice, 4, '?'),
-                        }, 'Teilweise gemessen: {tracked} kWh bekannt, {unknown} kWh geschaetzt zu {unknownPrice} €/kWh.');
-                    } else if (isEstimated) {
-                        label = t('settings_page.timeline.avg_battery_energy_cost_estimated_label', '💰 Geschaetzter Energiepreis in der Batterie:');
-                        subtitle = t('settings_page.timeline.estimated_subtitle', '⚠️ Der Ursprung der Batterieladung ist noch nicht vollstaendig bekannt.');
-                    } else {
-                        label = t('settings_page.timeline.avg_battery_energy_cost_measured_label', '💰 Durchschnittlicher Energiepreis in der Batterie:');
-                        subtitle = t('settings_page.timeline.measured_subtitle', '✅ Basierend auf den erfassten Lade- und Entladevorgaengen.');
-                    }
-                    
-                    html += `
-                        <div class="status-item" style="margin-bottom: 16px; ${isEstimated ? 'opacity: 0.85;' : ''}">
-                            <div style="width: 100%;">
-                                <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-                                    <span class="status-label">${label}</span>
-                                    <span class="status-value">${safeToFixed(cost.avgPrice, 4)} €/kWh</span>
-                                </div>
-                                ${subtitle ? `<div style="font-size: 0.85em; color: ${hasMixedData ? '#3498db' : '#f39c12'}; margin-bottom: 4px;">${subtitle}</div>` : ''}
-                                <div style="display: flex; justify-content: space-between; font-size: 0.9em; color: #888; margin-top: 4px;">
-                                    <span>${formatText('settings_page.timeline.solar_share', {
-                                        energy: safeToFixed(cost.solarKWh, 2),
-                                        percent: safeToFixed(cost.solarPercent, 0),
-                                    }, '☀️ Solar: {energy} kWh ({percent}%)')}</span>
-                                    <span>${formatText('settings_page.timeline.grid_share', {
-                                        energy: safeToFixed(cost.gridKWh, 2),
-                                        percent: safeToFixed(cost.gridPercent, 0),
-                                    }, '⚡ Grid: {energy} kWh ({percent}%)')}</span>
-                                </div>
-                            </div>
-                        </div>
-                    `;
+
+            if (bat) {
+                const percent = value => Number.isFinite(value) ? planNumber(value * 100, 1) : '—';
+                html += `<section><h3>${tr('battery_and_costs')}</h3><dl>
+                    ${pair(tr('charge_level'), tr('charge_level_value', {
+                        current: percent(bat.currentSoc), target: percent(bat.targetSoc),
+                    }))}
+                    ${pair(tr('stored_energy'), energy(bat.storedKWh))}
+                    ${pair(tr('free_capacity'), energy(bat.availableCapacity))}
+                </dl>`;
+                if (Number.isFinite(bat.targetSoc) && Number.isFinite(bat.currentSoc) && bat.currentSoc >= bat.targetSoc) {
+                    html += `<p>${tr('target_reached_warning')}</p>`;
+                }
+                const cost = bat.energyCost;
+                if (cost) {
+                    const mixed = cost.trackedKWh > 0.01 && cost.unknownKWh > 0.01;
+                    const note = mixed ? tr('mixed_subtitle', {
+                        tracked: planNumber(cost.trackedKWh), unknown: planNumber(cost.unknownKWh),
+                        unknownPrice: planNumber(cost.unknownAvgPrice, 4),
+                    }) : tr(cost.isEstimated ? 'estimated_subtitle' : 'measured_subtitle');
+                    const share = (kWh, percent) => `${energy(kWh)} (${planNumber(percent, 0)}%)`;
+                    html += `<dl>${pair(cost.isEstimated ? copy.estimated : copy.batteryPrice, price(cost.avgPrice), true)}
+                        ${pair(copy.solar, share(cost.solarKWh, cost.solarPercent))}
+                        ${pair(copy.grid, share(cost.gridKWh, cost.gridPercent))}
+                    </dl><p>${note}</p>`;
                 } else {
-                    // Show info when no energy cost data is available
-                    html += `
-                        <div class="status-item" style="margin-bottom: 16px; opacity: 0.7;">
-                            <div style="width: 100%;">
-                                <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-                                    <span class="status-label">${t('settings_page.timeline.avg_battery_energy_cost_unknown_label', '💰 Energiepreis in der Batterie:')}</span>
-                                    <span class="status-value" style="color: #888;">${t('settings_page.timeline.no_data_yet', 'Noch keine Daten')}</span>
-                                </div>
-                                <div style="font-size: 0.9em; color: #888; margin-top: 4px;">
-                                    ${t('settings_page.timeline.no_data_info', 'ℹ️ Die Kostenerfassung beginnt, sobald erstmals Ladevorgänge erfasst werden.')}
-                                </div>
-                            </div>
-                        </div>
-                    `;
+                    html += `<dl>${pair(copy.batteryPrice, tr('no_data_yet'))}</dl><p>${tr('no_data_info')}</p>`;
                 }
-                
-                // Planned charge price is computed in backend (UI only renders)
-                if (strategy.plannedCharging && typeof strategy.plannedCharging.avgPriceEurPerKWh === 'number' && Number.isFinite(strategy.plannedCharging.avgPriceEurPerKWh)) {
-                    html += `
-                        <div class="status-item" style="margin-bottom: 16px;">
-                            <div style="width: 100%;">
-                                <div style="display: flex; justify-content: space-between; margin-bottom: 4px;">
-                                    <span class="status-label">${t('settings_page.timeline.planned_avg_charge_price', '💰 Geplanter durchschnittlicher Ladepreis:')}</span>
-                                    <span class="status-value">${strategy.plannedCharging.avgPriceEurPerKWh.toFixed(4)} €/kWh</span>
-                                </div>
-                                <div style="font-size: 0.9em; color: #888; margin-top: 4px;">
-                                    ${t('settings_page.timeline.planned_avg_charge_price_info', 'Dieser Wert basiert auf dem geplanten Mix aus Netz- und Solarladung.')}
-                                </div>
-                            </div>
-                        </div>
-                    `;
+                if (Number.isFinite(planned?.avgPriceEurPerKWh)) {
+                    html += `<dl>${pair(copy.plannedPrice, price(planned.avgPriceEurPerKWh))}</dl>
+                        <p>${tr('planned_avg_charge_price_info')}</p>`;
                 }
-                
-                html += `
-                        </div>
-                    </div>
-                `;
+                html += '</section>';
             }
-            
-            // Planned charging timeline (UI renders backend-provided entries)
-            const chargeEntries = Array.isArray(strategy.chargeDisplayEntries)
-                ? strategy.chargeDisplayEntries
-                : [];
 
-            if (chargeEntries.length > 0 || (strategy.chargeIntervals && strategy.chargeIntervals.length > 0)) {
-                html += `
-                    <div class="planner-section">
-                        <div class="planner-section-header">
-                            <div>
-                                <div class="planner-section-kicker">${t('settings_page.timeline.planner_kicker_plan', 'Optimierungsplan')}</div>
-                                <h3 class="planner-section-heading">${t('settings_page.timeline.planned_windows', 'Geplante Ladefenster')}</h3>
-                                <p class="planner-section-note">${t('settings_page.timeline.planned_windows_note', 'Hier siehst du, wann der Optimizer gezielt günstige Energie für den Speicher einplant.')}</p>
-                            </div>
-                            <span class="planner-badge">${(chargeEntries.length > 0 ? chargeEntries.length : strategy.chargeIntervals.length)}</span>
-                        </div>
-                        <div class="planner-stack">
-                `;
-                html += '<div class="timeline">';
-
-                const displayEntries = (chargeEntries.length > 0 ? chargeEntries : strategy.chargeIntervals);
-
-                displayEntries.forEach(entry => {
-                    const timeStr = formatDisplayTime(entry.startsAt);
-                    const dateStr = formatDisplayDate(entry.startsAt);
-
-                    const plannedKWh = (typeof entry.plannedEnergyKWh === 'number' && Number.isFinite(entry.plannedEnergyKWh))
-                        ? entry.plannedEnergyKWh
-                        : null;
-
-                    const priceEurPerKWh = (typeof entry.plannedPriceEurPerKWh === 'number' && Number.isFinite(entry.plannedPriceEurPerKWh))
-                        ? entry.plannedPriceEurPerKWh
-                        : null;
-
-                    const priceText = priceEurPerKWh !== null ? `${priceEurPerKWh.toFixed(4)} €/kWh` : '-';
-
-                    html += `
-                        <div class="timeline-item cheap">
-                            <span class="timeline-time">${dateStr} ${timeStr}</span>
-                            <span class="timeline-price">${priceText}</span>
-                            <span class="timeline-action">${describePlannedCharge(entry)}${plannedKWh !== null ? ` · ${plannedKWh.toFixed(2)} kWh` : ''}</span>
-                        </div>
-                    `;
+            function schedule(title, note, entries, charging) {
+                const rows = entries.map(entry => {
+                    const date = formatDisplayDate(entry.startsAt, locale);
+                    const time = formatDisplayTime(entry.startsAt, locale);
+                    const amount = Number.isFinite(entry.plannedEnergyKWh) ? ' · ' + energy(entry.plannedEnergyKWh) : '';
+                    const action = charging ? describePlannedCharge(entry) + amount : describeBatterySupport(entry.demandKWh);
+                    return `<div class="interval"><b>${date} · ${time}</b>
+                        <span class="rate">${price(charging ? entry.plannedPriceEurPerKWh : entry.total)}</span>
+                        <span>${action}</span></div>`;
                 });
-
-                if (strategy.plannedCharging && typeof strategy.plannedCharging.totalEnergyKWh === 'number' && Number.isFinite(strategy.plannedCharging.totalEnergyKWh) && strategy.plannedCharging.totalEnergyKWh > 0) {
-                    html += `
-                        <div class="status-item" style="margin-top: 12px;">
-                            <span class="status-label">${t('settings_page.timeline.load_plan_total', 'Ladeplan gesamt')}:</span>
-                            <span class="status-value">${formatText('settings_page.timeline.load_plan_total_value', {
-                                energy: strategy.plannedCharging.totalEnergyKWh.toFixed(2),
-                                price: strategy.plannedCharging.avgPriceEurPerKWh.toFixed(4),
-                                total: strategy.plannedCharging.totalCostEur.toFixed(2),
-                            }, '{energy} kWh zu Ø {price} €/kWh = €{total}')}</span>
-                        </div>
-                    `;
-                }
-                
-                html += '</div></div></div>';
-            } else {
-                html += `
-                    <div class="planner-section">
-                        <div class="planner-section-header">
-                            <div>
-                                <div class="planner-section-kicker">${t('settings_page.timeline.planner_kicker_plan', 'Optimierungsplan')}</div>
-                                <h3 class="planner-section-heading">${t('settings_page.timeline.planned_windows', 'Geplante Ladefenster')}</h3>
-                                <p class="planner-section-note">${t('settings_page.timeline.no_grid_charging_planned', 'Aktuell ist keine Netzladung geplant. Wenn Energie fehlt, wird das Haus direkt aus dem Netz versorgt.')}</p>
-                            </div>
-                        </div>
-                    </div>
-                `;
-            }
-            
-            const economics = strategy?.economics;
-            if (Number.isFinite(economics?.importCostEur) && Number.isFinite(economics.exportRevenueEur)
-                && Number.isFinite(economics.optimizedCost)) {
-                html += `
-                    <div class="planner-section">
-                        <div class="status-item">
-                            <span class="status-label">${t('settings_page.timeline.import_forecast', 'Tibber-Bezug (Plan)')}</span>
-                            <span class="status-value">€${economics.importCostEur.toFixed(2)}</span>
-                        </div>
-                        <div class="status-item">
-                            <span class="status-label">${t('settings_page.timeline.export_forecast', 'PV-Einspeiseerlös (Plan)')}</span>
-                            <span class="status-value">€${economics.exportRevenueEur.toFixed(2)}</span>
-                        </div>
-                        <div class="status-item">
-                            <span class="status-label">${t('settings_page.timeline.net_forecast', 'Nettokosten (Plan)')}</span>
-                            <span class="status-value">€${economics.optimizedCost.toFixed(2)}</span>
-                        </div>
-                    </div>
-                `;
+                const preview = 3;
+                // Keep expanded schedules open across automatic refreshes.
+                const expanded = container.querySelector?.('#' + title)?.open;
+                return `<h3>${tr(title)} <span class="count">${rows.length}</span></h3>
+                    <p>${tr(note)}</p>${rows.slice(0, preview).join('')}
+                    ${rows.length > preview ? `<details id="${title}"${expanded ? ' open' : ''}><summary>${copy.more} (${rows.length - preview})</summary>
+                        ${rows.slice(preview).join('')}</details>` : ''}`;
             }
 
-            // Expensive intervals (discharge)
-            if (dischargeIntervals.length > 0) {
-                html += `
-                    <div class="planner-section">
-                        <div class="planner-section-header">
-                            <div>
-                                <div class="planner-section-kicker">${t('settings_page.timeline.planner_kicker_usage', 'Batterienutzung')}</div>
-                                <h3 class="planner-section-heading">${t('settings_page.timeline.expensive_times_with_battery_use', 'Teure Zeiten mit Batterienutzung')}</h3>
-                                <p class="planner-section-note">${t('settings_page.timeline.expensive_times_note', 'Diese Phasen sind wirtschaftlich genug, um gespeicherte Energie gezielt für den Hausverbrauch zu nutzen.')}</p>
-                            </div>
-                            <span class="planner-badge">${dischargeIntervals.length}</span>
-                        </div>
-                        <div class="planner-stack">
-                `;
-                html += '<div class="timeline">';
-                
-                const displayIntervals = dischargeIntervals;
-                
-                displayIntervals.forEach(interval => {
-                    const timeStr = formatDisplayTime(interval.startsAt);
-                    const dateStr = formatDisplayDate(interval.startsAt);
-                    const price = interval.total.toFixed(4);
-                    const demand = interval.demandKWh || 0;
-                    
-                    html += `
-                        <div class="timeline-item expensive">
-                            <span class="timeline-time">${dateStr} ${timeStr}</span>
-                            <span class="timeline-price">${price} €/kWh</span>
-                            <span class="timeline-action discharge">${describeBatterySupport(demand)}</span>
-                        </div>
-                    `;
-                });
-                
-                if (dischargeIntervals.length > 12) {
-                    html += `<div class="no-data">${formatText('settings_page.timeline.more_intervals', { count: dischargeIntervals.length - 12 }, '... and {count} more intervals')}</div>`;
-                }
-                
-                // Add discharge summary using backend-provided economics (UI stays dumb)
-                const forecastedDemand = strategy.forecastedDemand || 0;
-                const avgExpensivePrice = dischargeIntervals.reduce((sum, i) => sum + i.total, 0) / dischargeIntervals.length;
-                const baselineCost = strategy?.economics?.baselineCost;
-                const optimizedCost = strategy?.economics?.optimizedCost;
-                const savings = strategy?.economics?.savings ?? strategy?.savings;
-                
-                html += `
-                    <div class="status-item" style="margin-top: 12px;">
-                        <span class="status-label">${t('settings_page.timeline.expected_demand_expensive', 'Erwarteter Bedarf in teuren Zeiten')}:</span>
-                        <span class="status-value">${formatText('settings_page.timeline.expected_demand_expensive_value', {
-                            demand: forecastedDemand.toFixed(1),
-                            price: avgExpensivePrice.toFixed(4),
-                        }, '{demand} kWh @ avg {price} €/kWh')}</span>
-                    </div>
-                    <div class="status-item">
-                        <span class="status-label">${t('settings_page.timeline.without_battery_use', 'Ohne Batterienutzung')}:</span>
-                        <span class="status-value">€${(typeof baselineCost === 'number' ? baselineCost : 0).toFixed(2)}</span>
-                    </div>
-                    <div class="status-item">
-                        <span class="status-label">${t('settings_page.timeline.with_battery_use', 'Mit Batterienutzung')}:</span>
-                        <span class="status-value">€${(typeof optimizedCost === 'number' ? optimizedCost : 0).toFixed(2)}</span>
-                    </div>
-                    <div class="status-item active">
-                        <span class="status-label">${t('settings_page.timeline.estimated_savings', 'Geschätzte Einsparung')}:</span>
-                        <span class="status-value">€${Math.max(0, typeof savings === 'number' ? savings : 0).toFixed(2)}</span>
-                    </div>
-                `;
-                
-                html += '</div></div></div>';
+            html += '<section>' + schedule('planned_windows',
+                charges.length ? 'planned_windows_note' : 'no_grid_charging_planned', charges, true);
+            if (charges.length && planned?.totalEnergyKWh > 0) {
+                html += `<dl>${pair(tr('load_plan_total'), tr('load_plan_total_value', {
+                    energy: planNumber(planned.totalEnergyKWh), price: planNumber(planned.avgPriceEurPerKWh, 4),
+                    total: planNumber(planned.totalCostEur),
+                }), true)}</dl>`;
             }
-            
-            if (!html) {
-                html = `<div class="no-data">${t('settings_page.timeline.no_usable_data', 'Es sind noch keine verwertbaren Plan- oder Batteriedaten verfuegbar.')}</div>`;
+            html += '</section>';
+
+            if (usage.length) {
+                const average = usage.reduce((sum, item) => sum + item.total, 0) / usage.length;
+                const savings = costs?.savings ?? strategy.savings;
+                html += `<section>${schedule('expensive_times_with_battery_use', 'expensive_times_note', usage, false)}
+                    <dl>
+                        ${pair(tr('expected_demand_expensive'), tr('expected_demand_expensive_value', {
+                            demand: planNumber(strategy.forecastedDemand, 1), price: planNumber(average, 4),
+                        }))}
+                        ${pair(tr('without_battery_use'), money(costs?.baselineCost))}
+                        ${pair(tr('with_battery_use'), money(costs?.optimizedCost))}
+                        ${pair(tr('estimated_savings'), money(Number.isFinite(savings) ? Math.max(0, savings) : NaN), true)}
+                    </dl></section>`;
             }
-            
             container.innerHTML = html;
         }
     </script>
