@@ -7,6 +7,8 @@
     "home_not_found": "Tibber home not found"
   },
   "status": {
+    "plan_waiting": "Control paused – rechecking with fresh measurements",
+    "plan_preview": "Charge forecast from next quarter hour",
     "initializing": "Initializing...",
     "starting": "Starting...",
     "active": "Active",

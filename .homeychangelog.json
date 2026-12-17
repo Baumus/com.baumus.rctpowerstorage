@@ -1,4 +1,8 @@
 {
+  "4.7.3": {
+    "en": "Recover a read-only forecast after a control interruption without repeating a charge command. Distinguish paused control from missing prices.",
+    "de": "Nach einer Steuerungsunterbrechung wird die Vorschau ohne erneuten Ladebefehl wiederhergestellt. Eine Pause wird von fehlenden Preisen unterschieden."
+  },
   "4.7.2": {
     "en": "Estimated savings now account for changes in stored energy, even when no further charging is planned.",
     "de": "Die geschätzte Einsparung berücksichtigt jetzt Änderungen des Speicherbestands, auch ohne weitere geplante Ladung."
