@@ -1,12 +1,13 @@
 'use strict';
 
+const towerSoc = require('../../../lib/tower-soc');
 const { Identifier } = require('../../../lib/rctjavalib/datagram');
 
 // Bound the whole snapshot, including connection setup and the write queue.
 const MAX_AGE = 10000;
 
 async function readDecisionInputs(host) {
-  const started = Date.now();
+  let started = Date.now();
   const { lifecycle } = host;
   const sources = [];
   const current = () => lifecycle === host.lifecycle && !host.deleted && Date.now() >= started && Date.now() < started + MAX_AGE
@@ -46,7 +47,9 @@ async function readDecisionInputs(host) {
     for (let i = 1; i <= count; i++) {
       const ah = await read(Identifier[`BATTERY_TOWER_${i}_CAPACITY_AH`]);
       const volts = await read(Identifier[`BATTERY_TOWER_${i}_VOLTAGE`]);
-      const soc = await read(Identifier[`BATTERY_TOWER_${i}_SOC`]);
+      const reading = await towerSoc(sources[0].device, Identifier[`BATTERY_TOWER_${i}_SOC`]);
+      started = Math.min(started, reading.started);
+      const soc = reading.value;
       const kWh = (ah * volts) / 1000;
       if (ah <= 0 || volts <= 0 || !(kWh > 0) || soc < 0 || soc > 1) throw new Error('Invalid battery data');
       towers.push(kWh);
@@ -68,7 +71,7 @@ async function readDecisionInputs(host) {
     const { device: battery } = sources[0];
     battery.setControlTowers(towers);
     return {
-      battery, current, grid, solar, capacity, soc: Math.round(100 * (stored / capacity)),
+      battery, current, grid, solar, capacity, soc: Number((100 * (stored / capacity)).toFixed(4)),
     };
   }
 

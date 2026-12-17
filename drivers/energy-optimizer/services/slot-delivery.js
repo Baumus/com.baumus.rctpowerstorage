@@ -158,7 +158,7 @@ async function prepare(host, battery, decision, epoch, handback) {
   const deadline = charge ? windowFor(start, at, budget, decision.watts) : end;
   if (!Number.isFinite(deadline) || deadline <= at) return 'skip';
   const slot = {
-    start, at, deadline, epoch, battery, handback, charge, budget, demand, grid: 0, out: 0, watts: decision.watts,
+    reserve: decision.reserve, start, at, deadline, epoch, battery, handback, charge, budget, demand, grid: 0, out: 0, watts: decision.watts,
   };
   host.delivery = slot;
   decision.slot = slot;

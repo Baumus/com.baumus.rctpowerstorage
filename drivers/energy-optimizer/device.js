@@ -27,6 +27,7 @@ const tibberPrices = require('./services/tibber-prices');
 const batteryTracking = require('./services/battery-tracking');
 const dataCollection = require('./services/data-collection');
 const gridPowerService = require('./services/grid-power');
+const reserve = require('./services/reserve');
 const strategyExecutionService = require('./services/strategy-execution');
 const batteryModeService = require('./services/battery-mode');
 const strategyCalculationService = require('./services/strategy-calculation');
@@ -618,10 +619,30 @@ class EnergyOptimizerDevice extends RCTDevice {
     await this.teardownOptimizer(true);
   }
 
-  /**
-   * Central update method - called by RCTDevice.startPolling()
-   * This is the main heartbeat of the optimizer
-   */
+  async checkReserve() {
+    const epoch = this.controlEpoch;
+    const slot = slotStart(Date.now());
+    const plan = this.currentStrategy;
+    const current = () => !this.deleted && !this.controlStopped && this.getCapabilityValue('onoff')
+      && !this.startingControl && !this.pendingSettings && !this.releasePending && !this.ownerRelease
+      && epoch === this.controlEpoch && plan && plan === this.currentStrategy && !plan.invalid
+      && this.lastOptimizationSlot === slot && slotStart(Date.now()) === slot;
+    if (!current() || this.delivery?.charge) return;
+    const battery = this.getDeviceById('rct-power-storage-dc', this.getSetting('battery_device_id'));
+    if (!battery) return;
+    const { value } = await strategyExecutionService.sampleSoc(this, battery);
+    if (!current() || value === null || value > reserve.FLOOR) return;
+    if (value <= reserve.CUTOFF) {
+      if (this.controlledId) await this.releaseOverride(true);
+      return;
+    }
+    if (this.lastBatteryMode === 'CONSTANT'
+      && (value > reserve.REFILL || this.getStoreValue('grid_attempt_until') > Date.now())) return;
+    const inputs = await this.decisionInputs();
+    if (!current() || !inputs?.current() || inputs.battery !== battery) return;
+    await this.executeOptimizationStrategy(slot, { ...inputs, reserveOnly: true });
+  }
+
   async updateDeviceData() {
     const epoch = this.controlEpoch;
     if (this.controlStopped || !this.getCapabilityValue('onoff')) {
@@ -659,6 +680,7 @@ class EnergyOptimizerDevice extends RCTDevice {
       }
       const prices = tibberPrices.coverage(this);
       this.refreshPriceSettings = false;
+      const wasControlled = this.controlledId || this.releasePending;
       const recovering = prices && (!prices.complete || this.priceSession.degraded);
       if (recovering) {
         await this.recoverPrices(epoch, prices);
@@ -695,6 +717,8 @@ class EnergyOptimizerDevice extends RCTDevice {
           if (!this.getAvailable()) await this.setAvailable();
           if (epoch === this.controlEpoch) this.configUnavailable = false;
         }
+      } else if (this.lastOptimizationSlot === slot && (!wasControlled || this.controlledId)) {
+        await this.checkReserve();
       }
     } catch (error) {
       this.error('Error in updateDeviceData:', error);
@@ -1072,7 +1096,13 @@ class EnergyOptimizerDevice extends RCTDevice {
   /**
    * onSettings is called when the user updates the device's settings
    */
-  async onSettings({ oldSettings, newSettings, changedKeys }) {
+  async onSettings(settings) {
+    const { lifecycle } = this;
+    await this.applyOptimizerSettings(settings);
+    if (this.lifecycle === lifecycle) this.applyPollingSetting(settings);
+  }
+
+  async applyOptimizerSettings({ oldSettings, newSettings, changedKeys }) {
     // Overlapping callbacks can carry stale values for unchanged keys.
     const pending = this.pendingSettings;
     const changes = { ...pending?.changes };

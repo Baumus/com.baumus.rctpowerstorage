@@ -1,5 +1,6 @@
 'use strict';
 
+const towerSoc = require('../../lib/tower-soc');
 const modeControl = require('./mode-control');
 const { acquiredAt, recordPower } = require('../../lib/power-sample');
 const RCTDevice = require('../../lib/rct-device');
@@ -222,15 +223,15 @@ class MyDevice extends RCTDevice {
       // Battery SOC - weighted system SoC across all towers
       let systemSocPercent;
       if (this._batteryTowerCount >= 2 && (this._tower1CapacityKWh + this._tower2CapacityKWh) > 0) {
-        const soc1 = await this.conn.queryFloat32(Identifier.BATTERY_TOWER_1_SOC);
+        const { value: soc1 } = await towerSoc(this, Identifier.BATTERY_TOWER_1_SOC);
         if (this.powerPoll !== poll) return;
-        const soc2 = await this.conn.queryFloat32(Identifier.BATTERY_TOWER_2_SOC).catch(() => soc1);
+        const { value: soc2 } = await towerSoc(this, Identifier.BATTERY_TOWER_2_SOC).catch(() => ({ value: soc1 }));
         if (this.powerPoll !== poll) return;
         const totalCap = this._tower1CapacityKWh + this._tower2CapacityKWh;
         const weightedSoc = (soc1 * this._tower1CapacityKWh + soc2 * this._tower2CapacityKWh) / totalCap;
         systemSocPercent = Math.round(weightedSoc * 100);
       } else {
-        const soc = await this.conn.queryFloat32(Identifier.BATTERY_TOWER_1_SOC);
+        const { value: soc } = await towerSoc(this, Identifier.BATTERY_TOWER_1_SOC);
         if (this.powerPoll !== poll) return;
         systemSocPercent = Math.round(soc * 100);
       }
@@ -393,29 +394,36 @@ class MyDevice extends RCTDevice {
     };
   }
 
+  async onSettings(settings) {
+    this.applyPollingSetting(settings);
+  }
+
   // Control must not reuse a persisted Homey capability or substitute tower 1 on failure.
   setControlTowers(capacities) {
     this._controlTowerCount = capacities.length;
     this.controlCapacities = capacities;
   }
 
-  async readControlSoc() {
+  async readControlSoc(precise = false, sample = null) {
+    const percent = (fraction) => (precise ? Number((fraction * 100).toFixed(4)) : Math.round(fraction * 100));
     await this.ensureConnection({ throwOnError: true });
-    const { conn } = this;
+    const { conn, lifecycle } = this;
+    const socket = conn.conn;
     const read = async (register) => {
-      conn.cache.entries.delete(register.id);
-      const value = await conn.queryFloat32(register);
-      if (!Number.isFinite(value) || value < 0 || value > 1) throw new Error('Invalid tower SoC');
+      const { value, started } = await towerSoc(this, register, { fresh: !sample || sample.fresh });
+      if (this.deleted || this.lifecycle !== lifecycle || this.conn !== conn || conn.conn !== socket
+        || socket?.destroyed) throw new Error('Battery source changed');
+      if (sample) sample.started = Math.min(sample.started, started);
       return value;
     };
     const first = await read(Identifier.BATTERY_TOWER_1_SOC);
-    if (this._controlTowerCount === 1) return Math.round(first * 100);
+    if (this._controlTowerCount === 1) return percent(first);
     const [a, b] = this.controlCapacities || [this._tower1CapacityKWh, this._tower2CapacityKWh];
     if (this._controlTowerCount !== 2 || !(a > 0 && b > 0) || !Number.isFinite(a + b)) {
       throw new Error('Unknown battery configuration');
     }
     const second = await read(Identifier.BATTERY_TOWER_2_SOC);
-    return Math.round(100 * ((first * a + second * b) / (a + b)));
+    return percent((first * a + second * b) / (a + b));
   }
 
   // Set Inverter to disable battery discharge mode
