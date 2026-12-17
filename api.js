@@ -74,11 +74,11 @@ module.exports = {
         homey.log('First price entry:', JSON.stringify(device.priceCache[0]));
       }
 
-      // Return strategy and cache data
+      const strategy = device.displayStrategy ? device.displayStrategy() : device.currentStrategy;
       return {
-        strategy: device.currentStrategy || null,
+        strategy: strategy || null,
         dashboardSummary: typeof device.buildDashboardSummary === 'function'
-          ? device.buildDashboardSummary()
+          ? device.buildDashboardSummary(strategy)
           : null,
         savingsHistory: device.savingsHistory || {},
         priceCache: device.priceCache || [],

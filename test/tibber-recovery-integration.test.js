@@ -5,6 +5,7 @@
 jest.mock('homey', () => ({ Device: class {} }), { virtual: true });
 
 const { coverage } = require('../drivers/energy-optimizer/services/tibber-prices');
+const service = require('../drivers/energy-optimizer/services/strategy-calculation');
 const Optimizer = require('../drivers/energy-optimizer/device');
 
 function entries(start, count) {
@@ -49,7 +50,47 @@ describe('Tibber recovery through optimizer ticks', function() {
     jest.setSystemTime(new Date('2026-01-15T13:45:00Z'));
   });
   afterEach(function() {
+    jest.restoreAllMocks();
     jest.useRealTimers();
+  });
+
+  test('fresh telemetry restores only a future preview in a reserved quarter', async function() {
+    const host = fixture();
+    const preview = { previewOnly: true, chargeIntervals: [] };
+    const plan = jest.spyOn(service, 'calculateOptimalStrategy').mockResolvedValue(preview);
+    host._fetchWithRetry.mockResolvedValueOnce(response(entries(Date.now(), 133)));
+    await host.fetchPricesFromTibber();
+    host.lastOptimizationSlot = Date.now();
+    host.currentStrategy = null;
+    await host.updateDeviceData();
+    expect(plan).not.toHaveBeenCalled();
+    host.decisionInputs.mockResolvedValue({ current: () => true, soc: 9, capacity: 23.4 });
+    await host.updateDeviceData();
+    await host.updateDeviceData();
+    expect(plan).toHaveBeenCalledTimes(1);
+    expect(plan.mock.calls[0][1].previewAfter).toBe(Date.now());
+    expect(host.displayStrategy()).toBe(preview);
+    expect(host.currentStrategy).toBeNull();
+    expect(host.executeOptimizationStrategy).not.toHaveBeenCalled();
+    expect(host.lastOptimizationSlot).toBe(Date.now());
+    jest.advanceTimersByTime(900000);
+    expect(host.displayStrategy()).toBeNull();
+  });
+
+  test('discard a preview if control changes while solving', async function() {
+    const host = fixture();
+    host.controlEpoch = 1;
+    host._fetchWithRetry.mockResolvedValueOnce(response(entries(Date.now(), 133)));
+    await host.fetchPricesFromTibber();
+    host.lastOptimizationSlot = Date.now();
+    host.decisionInputs.mockResolvedValue({ current: () => true, soc: 9, capacity: 23.4 });
+    const solve = jest.spyOn(service, 'calculateOptimalStrategy').mockImplementation(async () => {
+      host.controlEpoch = 2;
+      return { previewOnly: true };
+    });
+    await host.updateDeviceData();
+    expect(solve).toHaveBeenCalled();
+    expect(host.planPreview).toBeUndefined();
   });
 
   test('missed Berlin fetch; release precedes retries; no catch-up on successful boundary', async function() {
@@ -81,7 +122,7 @@ describe('Tibber recovery through optimizer ticks', function() {
     expect(host.decisionInputs).not.toHaveBeenCalled();
     await host.updateDeviceData();
     expect(host.decisionInputs).toHaveBeenCalledTimes(1);
-    expect(host.setCapabilityValueIfChanged).toHaveBeenLastCalledWith('optimizer_status', 'status.no_data');
+    expect(host.setCapabilityValueIfChanged).toHaveBeenLastCalledWith('optimizer_status', 'status.plan_waiting');
     expect(host.priceCache).toContainEqual(tomorrow[0]);
     expect(host.calculateOptimalStrategy).not.toHaveBeenCalled();
     expect(host.executeOptimizationStrategy).not.toHaveBeenCalled();
@@ -218,7 +259,7 @@ describe('Tibber recovery through optimizer ticks', function() {
     expect(host.decisionInputs).not.toHaveBeenCalled();
     await host.updateDeviceData();
     expect(host.decisionInputs).toHaveBeenCalledTimes(1);
-    expect(host.setCapabilityValueIfChanged).toHaveBeenLastCalledWith('optimizer_status', 'status.no_data');
+    expect(host.setCapabilityValueIfChanged).toHaveBeenLastCalledWith('optimizer_status', 'status.plan_waiting');
     expect(host.calculateOptimalStrategy).not.toHaveBeenCalled();
     expect(host.executeOptimizationStrategy).not.toHaveBeenCalled();
     expect(host.error).not.toHaveBeenCalled();

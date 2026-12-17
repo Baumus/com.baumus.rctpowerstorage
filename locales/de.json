@@ -7,6 +7,8 @@
     "home_not_found": "Tibber-Zuhause nicht gefunden"
   },
   "status": {
+    "plan_waiting": "Steuerung pausiert – erneute Prüfung mit frischen Messwerten",
+    "plan_preview": "Ladeplan-Vorschau ab nächster Viertelstunde",
     "initializing": "Initialisiere...",
     "starting": "Starte...",
     "active": "Aktiv",

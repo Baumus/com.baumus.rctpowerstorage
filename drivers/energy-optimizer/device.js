@@ -213,7 +213,6 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.solarTariffEurPerKWh = Number.isFinite(tariff) && tariff >= 0 && tariff <= 100 ? tariff / 100 : SOLAR_FEED_IN_TARIFF_EUR_PER_KWH;
     const efficiencyLoss = Number(read('battery_efficiency_loss', DEFAULT_EFFICIENCY_LOSS_PERCENT));
     this.normalizedEfficiencyLoss = Math.min(50, Math.max(0, efficiencyLoss)) / 100;
-
   }
 
   async onInit() {
@@ -370,7 +369,8 @@ class EnergyOptimizerDevice extends RCTDevice {
       await Promise.all([write, stopping.done]);
     } else if (!value) {
       const handover = {
-        epoch, write,
+        epoch,
+        write,
         done: write.then(() => epoch === this.controlEpoch && !this.deleted && this.stopOptimizer(true)),
       };
       this.handover = handover;
@@ -639,9 +639,12 @@ class EnergyOptimizerDevice extends RCTDevice {
     if (!this.currentStrategy?.invalid) this.currentStrategy = null;
     await this.releaseOverride(true);
     if (epoch === this.controlEpoch) {
-      const missing = tibberPrices.coverage(this)?.complete === false;
+      const coverage = tibberPrices.coverage(this);
+      const missing = coverage?.complete === false;
       const fallback = this.currentStrategy?.invalid ? 'dashboard.current_reason.invalid_plan' : 'status.no_data';
-      const reason = missing ? 'status.prices_incomplete' : fallback;
+      const waiting = coverage?.complete && !this.currentStrategy;
+      let reason = waiting ? 'status.plan_waiting' : fallback;
+      if (missing) reason = 'status.prices_incomplete';
       const key = this.releasePending ? 'status.release_pending' : reason;
       await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__(key));
     }
@@ -679,6 +682,34 @@ class EnergyOptimizerDevice extends RCTDevice {
 
   async onDeleted() {
     await this.teardownOptimizer(true);
+  }
+
+  // Never reuse a recovered forecast as permission to dispatch in a reserved slot.
+  displayStrategy() {
+    if (this.currentStrategy) return this.currentStrategy;
+    const p = this.planPreview;
+    if (!p || p.epoch !== this.controlEpoch || p.slot !== slotStart(Date.now())
+      || this.controlStopped || this.deleted || this.releasePending || this.pendingSettings
+      || !this.getCapabilityValue('onoff') || !tibberPrices.coverage(this)?.complete
+      || this.priceSession.degraded) return null;
+    return p.plan;
+  }
+
+  async recoverPreview(epoch, slot) {
+    const current = () => epoch === this.controlEpoch && !this.controlStopped && !this.deleted
+      && !this.currentStrategy && !this.controlledId && !this.delivery?.running
+      && !this.ownerRelease && !this.releasePending && !this.pendingSettings
+      && this.lastOptimizationSlot === slot && slotStart(Date.now()) === slot
+      && this.getCapabilityValue('onoff') && tibberPrices.coverage(this)?.complete && !this.priceSession.degraded;
+    if (!current() || this.displayStrategy()) return;
+    const inputs = await this.decisionInputs();
+    if (!current() || !inputs?.current()) return;
+    const plan = await strategyCalculationService.calculateOptimalStrategy(this, {
+      force: true, measuredSoc: inputs.soc, measuredCapacity: inputs.capacity, previewAfter: slot,
+    });
+    if (!plan || !current() || !inputs.current()) return;
+    this.planPreview = { epoch, slot, plan };
+    await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.plan_preview'));
   }
 
   async reconcileSlot(epoch, slot) {
@@ -727,8 +758,11 @@ class EnergyOptimizerDevice extends RCTDevice {
       return;
     }
     const applied = await this.applyBatteryMode(battery, {
-      mode, inputs: { ...inputs, current: () => current() && inputs.current() && withinBudget() },
-      dispatchSlot: slot, socExpires: expires, watts: active?.watts,
+      mode,
+      inputs: { ...inputs, current: () => current() && inputs.current() && withinBudget() },
+      dispatchSlot: slot,
+      socExpires: expires,
+      watts: active?.watts,
     }, epoch);
     if (!applied && current()) this.scheduleRecheck();
   }
@@ -815,7 +849,11 @@ class EnergyOptimizerDevice extends RCTDevice {
           }
         }
       } else if (this.lastOptimizationSlot === slot && (!wasControlled || this.controlledId)) {
-        await this.reconcileSlot(epoch, slot);
+        if (!this.currentStrategy && !this.controlledId && !this.delivery?.running && prices?.complete) {
+          await this.recoverPreview(epoch, slot);
+        } else {
+          await this.reconcileSlot(epoch, slot);
+        }
       }
     } catch (error) {
       if (current()) this.scheduleRecheck();

@@ -201,6 +201,12 @@ function getCurrentAction(host, strategy, now, activeChargeInterval, activeDisch
     };
   }
 
+  if (strategy.previewOnly) {
+    const title = host.homey.__('status.plan_preview');
+    return {
+      key: 'preview', title, detail: title, tone: 'neutral',
+    };
+  }
   const mode = host.lastBatteryMode || BATTERY_MODE.IDLE;
 
   if (mode === BATTERY_MODE.CHARGE || activeChargeInterval) {
@@ -419,11 +425,11 @@ function buildDashboardSummary(host, strategyOverride = null) {
     generatedAt: now.toISOString(),
     optimizer: {
       enabled: optimizerEnabled,
-      planExecutionActive: optimizerEnabled,
+      planExecutionActive: optimizerEnabled && !strategy.previewOnly && !strategy.invalid && Array.isArray(strategy.chargeIntervals),
       hasLiveMeasurements,
     },
     currentAction: getCurrentAction(host, strategy, now, activeChargeInterval, activeDischargeInterval, optimizerEnabled),
-    currentReason: getCurrentReason(host, strategy, activeChargeInterval, activeDischargeInterval, optimizerEnabled),
+    currentReason: strategy.previewOnly ? host.homey.__('status.plan_waiting') : getCurrentReason(host, strategy, activeChargeInterval, activeDischargeInterval, optimizerEnabled),
     nextAction: getNextAction(host, strategy, now, optimizerEnabled),
     energyFlow: getEnergyFlowSummary(host, optimizerEnabled),
     chargePlan: (function buildChargePlanSummary() {

@@ -719,7 +719,7 @@
             el('all').textContent = label('all') + ' (' + rows.length + ')';
             const action = summary?.currentAction;
             const flow = summary?.energyFlow;
-            const status = state.planPaused ? 'off' : state.optimizerEnabled ? 'active' : 'unsure';
+            const status = state.planPaused ? 'off' : state.optimizerEnabled && valid && !strategy.previewOnly ? 'active' : 'unsure';
             const metric = (key, value) => `<div><small>${label(key)}</small><strong>${value}</strong></div>`;
             const notice = state.planPaused ? label('paused') : expired ? label('expired') : !valid ? label('missing') : '';
             el('dashboardSummaryContainer').innerHTML = `

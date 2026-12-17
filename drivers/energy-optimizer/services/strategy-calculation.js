@@ -202,10 +202,13 @@ function getStrategyInputHash(host) {
  * Calculate optimal charging strategy based on price data.
  * Host-based service module: operates on the EnergyOptimizerDevice instance.
  */
-async function calculateOptimalStrategy(host, { force = false, measuredSoc, measuredCapacity } = {}) {
+async function calculateOptimalStrategy(host, {
+  force = false, measuredSoc, measuredCapacity, previewAfter,
+} = {}) {
   const now = new Date();
-  const sunriseTrigger = getSunriseRecalcTrigger(host, now);
-  const forceRecalc = Boolean(force || sunriseTrigger.force);
+  const preview = Number.isFinite(previewAfter);
+  const sunriseTrigger = preview ? { force: false } : getSunriseRecalcTrigger(host, now);
+  const forceRecalc = Boolean(preview || force || sunriseTrigger.force);
 
   if (sunriseTrigger.force && !force && typeof host.debug === 'function') {
     host.debug(`🌅 Forcing strategy recalc (${sunriseTrigger.reason})`);
@@ -216,7 +219,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
     const currentHash = getStrategyInputHash(host);
     if (currentHash === host._lastStrategyInputHash) {
       host.debug('⏭️ Skipping strategy recalc (no input changes)');
-      return;
+      return undefined;
     }
     host._lastStrategyInputHash = currentHash;
   } else if (!forceRecalc) {
@@ -225,27 +228,32 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
 
   const epoch = host.controlEpoch;
   const request = Symbol('plan');
-  host.pendingPlan = request;
-  host.currentStrategy = null;
+  if (preview) {
+    if (!host.priceCache.length) return undefined;
+  } else {
+    host.pendingPlan = request;
+    host.currentStrategy = null;
+  }
   host.log('\n🔄 Recalculating optimization strategy with current battery status...');
 
   if (!host.priceCache.length) {
     host.currentStrategy = null;
     host.log('⚠️ No price data available - cannot optimize');
-    return;
+    return undefined;
   }
 
   const availableData = filterCurrentAndFutureIntervals(
-    host.priceCache,
+    preview ? host.priceCache.filter((p) => Date.parse(p.startsAt) > previewAfter) : host.priceCache,
     now,
     INTERVAL_MINUTES,
   );
 
   if (!availableData.length) {
+    if (preview) return undefined;
     host.log('No price data available');
     host.currentStrategy = { invalid: true, chargeIntervals: [] };
     await host.setCapabilityValueIfChanged('next_charge_start', host.homey.__('status.no_data'));
-    return;
+    return undefined;
   }
 
   // Get battery configuration
@@ -253,16 +261,17 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
   const batteryDevice = host.getDeviceById('rct-power-storage-dc', batteryDeviceId);
 
   if (!batteryDevice) {
+    if (preview) return undefined;
     host.currentStrategy = null;
     host.error(`Battery device not found with ID: ${batteryDeviceId}`);
     await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__('error.battery_not_found'));
-    return;
+    return undefined;
   }
 
   const socValue = measuredSoc === undefined ? host.getCapabilitySafe(batteryDevice, 'measure_battery') : measuredSoc;
   if (!Number.isFinite(socValue) || socValue < 0 || socValue > 100) {
     host.log('Warning: Could not read current SoC from battery device');
-    return;
+    return undefined;
   }
   const currentSoc = socValue / 100;
 
@@ -313,7 +322,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
   host.log(`Average price: ${avgPrice.toFixed(4)} €/kWh`);
 
   const geolocation = getHomeyGeolocationSnapshot(host);
-  host._sunriseGeolocation = geolocation;
+  if (!preview) host._sunriseGeolocation = geolocation;
   if (geolocation) {
     host.log(`Sunrise source candidate: geolocation (${geolocation.latitude.toFixed(4)}, ${geolocation.longitude.toFixed(4)})`);
   } else {
@@ -357,10 +366,10 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
       planningFailure = failure;
     },
   );
-  if (host.pendingPlan !== request || epoch !== host.controlEpoch || host.deleted) return;
+  if ((!preview && host.pendingPlan !== request) || epoch !== host.controlEpoch || host.deleted) return undefined;
   const lpResult = rawPlan && planSavings(rawPlan, batteryCostInfo?.avgPrice, BATTERY_EFFICIENCY_LOSS);
   host.log(`Planner result: ${JSON.stringify(planningFailure || { elapsedMs: Date.now() - solveStarted, grid: lpResult?.plannedCharging?.gridEnergyKWh, savings: lpResult?.savings })}`);
-  if (!lpResult) host._lastStrategyInputHash = null;
+  if (!preview && !lpResult) host._lastStrategyInputHash = null;
 
   if (lpResult) {
     const {
@@ -374,7 +383,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
       plannedCharging,
     } = lpResult;
 
-    host.currentStrategy = {
+    const result = {
       effectiveGridW: Math.min(6000, chargePowerKW * 1000, batteryDevice.getSetting('max_grid_charge_power') ?? 0),
       chargeIntervals,
       chargeDisplayEntries,
@@ -398,6 +407,8 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
       },
     };
 
+    if (preview) return { ...result, previewOnly: true };
+    host.currentStrategy = result;
     host.lastOptimizationSoC = currentSoc;
 
     const nextChargeInterval = chargeIntervals
@@ -430,9 +441,10 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
     await host.setCapabilityValueIfChanged('estimated_savings', Math.round(savings * 100) / 100);
 
     host.log('LP optimization completed successfully, skipping heuristic optimizer.');
-    return;
+    return undefined;
   }
 
+  if (preview) return undefined;
   // LP-only mode: if LP fails/unavailable, do not fall back to heuristic.
   if (availableCapacityToTargetKWh < 0.01 && excessEnergyAboveTargetKWh > 0) {
     host.log(`No target-window charging planned: target SoC already reached or exceeded. Keeping ${excessEnergyAboveTargetKWh.toFixed(2)} kWh above target available as discharge buffer in normal mode.`);
@@ -467,6 +479,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
   host.lastOptimizationSoC = currentSoc;
   await host.setCapabilityValueIfChanged('next_charge_start', host.homey.__('status.no_cheap_slots'));
   await host.setCapabilityValueIfChanged('estimated_savings', 0);
+  return undefined;
 }
 
 module.exports = {
