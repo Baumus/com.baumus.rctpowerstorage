@@ -1,4 +1,8 @@
 {
+  "4.7.1": {
+    "en": "Migrates existing RCT devices from 2.1.9. Check old Flows: replace Battery Power (Legacy) with Battery Power. The old inverter tag and inverter, grid and household load cards now use battery power.",
+    "de": "Übernimmt RCT-Geräte aus 2.1.9. Prüfe alte Flows: Ersetze Batterieleistung (Legacy) durch Batterieleistung. Der alte Inverter-Tag und die Karten für Wechselrichter, Netz und Hausverbrauch nutzen jetzt Batterieleistung."
+  },
   "4.7.0": {
     "en": "Configurable reserve, wear and PV detection, safer limits and device repair. Removed unused price factor and minimum profit.",
     "de": "Reserve, Verschleiß und PV-Erkennung einstellbar, sichere Grenzen und Geräteauswahl per Reparatur. Preisfaktor und Mindestgewinn entfernt."
