@@ -1,4 +1,8 @@
 {
+  "4.7.4": {
+    "en": "Recheck reserve charging when measurements recover during a preview, without repeating a grid attempt.",
+    "de": "Nach Rückkehr gültiger Messwerte wird die Reserveladung auch während der Vorschau erneut geprüft, ohne einen Netzladeversuch zu wiederholen."
+  },
   "4.7.3": {
     "en": "Recover a read-only forecast after a control interruption without repeating a charge command. Distinguish paused control from missing prices.",
     "de": "Nach einer Steuerungsunterbrechung wird die Vorschau ohne erneuten Ladebefehl wiederhergestellt. Eine Pause wird von fehlenden Preisen unterschieden."
