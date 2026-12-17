@@ -1,7 +1,7 @@
 {
   "_comment": "This file is generated. Please edit .homeycompose/app.json instead.",
   "id": "com.baumus.rctpowerstorage",
-  "version": "4.6.1",
+  "version": "4.7.0",
   "compatibility": ">=12.4.5",
   "sdk": 3,
   "platforms": [
@@ -314,17 +314,8 @@
         {
           "type": "group",
           "label": {
-            "en": "Optimization Strategy",
-            "nl": "Optimalisatie Strategie",
-            "de": "Optimierungsstrategie",
-            "fr": "Stratégie d'Optimisation",
-            "it": "Strategia di Ottimizzazione",
-            "sv": "Optimiseringsstrategi",
-            "no": "Optimaliseringsstrategi",
-            "es": "Estrategia de Optimización",
-            "da": "Optimeringsstrategi",
-            "ru": "Стратегия Оптимизации",
-            "pl": "Strategia Optymalizacji"
+            "en": "Economics",
+            "de": "Wirtschaftlichkeit"
           },
           "children": [
             {
@@ -349,30 +340,12 @@
               "id": "battery_efficiency_loss",
               "type": "number",
               "label": {
-                "en": "Battery Efficiency Loss (%)",
-                "nl": "Batterij Efficiëntieverlies (%)",
-                "de": "Batterie-Effizienzverlust (%)",
-                "fr": "Perte d'Efficacité de la Batterie (%)",
-                "it": "Perdita di Efficienza della Batteria (%)",
-                "sv": "Batterieffektivitetsförlust (%)",
-                "no": "Batterieffektivitetstap (%)",
-                "es": "Pérdida de Eficiencia de la Batería (%)",
-                "da": "Batterieffektivitetstab (%)",
-                "ru": "Потери Эффективности Батареи (%)",
-                "pl": "Strata Wydajności Baterii (%)"
+                "en": "Loss per direction (%)",
+                "de": "Verlust je Lade- und Entladevorgang (%)"
               },
               "hint": {
-                "en": "Energy loss during charging and discharging cycles (typically 5-10%)",
-                "nl": "Energieverlies tijdens laad- en ontlaadcycli (meestal 5-10%)",
-                "de": "Energieverlust während Lade- und Entladezyklen (typischerweise 5-10%)",
-                "fr": "Perte d'énergie pendant les cycles de charge et décharge (généralement 5-10%)",
-                "it": "Perdita di energia durante i cicli di carica e scarica (tipicamente 5-10%)",
-                "sv": "Energiförlust under laddnings- och urladdningscykler (vanligtvis 5-10%)",
-                "no": "Energitap under lade- og utladingssykluser (vanligvis 5-10%)",
-                "es": "Pérdida de energía durante los ciclos de carga y descarga (típicamente 5-10%)",
-                "da": "Energitab under opladnings- og afladningscyklusser (typisk 5-10%)",
-                "ru": "Потери энергии во время циклов зарядки и разрядки (обычно 5-10%)",
-                "pl": "Strata energii podczas cykli ładowania i rozładowania (zazwyczaj 5-10%)"
+                "en": "4% per direction gives 92.16% round-trip efficiency.",
+                "de": "4 % je Richtung ergeben 92,16 % Gesamtwirkungsgrad."
               },
               "value": 10,
               "min": 0,
@@ -380,6 +353,27 @@
               "step": 1,
               "units": "%"
             },
+            {
+              "id": "wear_cent_kwh",
+              "type": "number",
+              "value": 0,
+              "min": 0,
+              "max": 20,
+              "step": 0.01,
+              "label": {
+                "en": "Wear per discharged kWh (ct)",
+                "de": "Verschleiß je entladener kWh (ct)"
+              }
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "label": {
+            "en": "Battery",
+            "de": "Batterie"
+          },
+          "children": [
             {
               "id": "target_soc",
               "type": "number",
@@ -418,161 +412,49 @@
               }
             },
             {
+              "id": "reserve_soc",
+              "type": "number",
+              "value": 10,
+              "min": 10,
+              "max": 40,
+              "step": 1,
+              "label": {
+                "en": "Battery reserve (%)",
+                "de": "Batteriereserve (%)"
+              },
+              "hint": {
+                "en": "May trigger paid grid refill. Native recovery at 8% or lower.",
+                "de": "Kann kostenpflichtige Netzladung auslösen. Bei höchstens 8 % übernimmt RCT."
+              }
+            },
+            {
               "id": "charge_power_kw",
               "type": "number",
               "label": {
-                "en": "Charge Power (kW)",
-                "nl": "Laadvermogen (kW)",
-                "de": "Ladeleistung (kW)",
-                "fr": "Puissance de Charge (kW)",
-                "it": "Potenza di Carica (kW)",
-                "sv": "Laddningseffekt (kW)",
-                "no": "Ladeeffekt (kW)",
-                "es": "Potencia de Carga (kW)",
-                "da": "Opladningseffekt (kW)",
-                "ru": "Мощность Зарядки (кВт)",
-                "pl": "Moc Ładowania (kW)"
+                "en": "Planning and grid charge limit (kW)",
+                "de": "Planungs- und Netzladelimit (kW)"
               },
               "hint": {
-                "en": "Maximum grid charging power (must match inverter settings)",
-                "nl": "Maximaal netlaadvermogen (moet overeenkomen met inverter-instellingen)",
-                "de": "Maximale Netzladeleistung (muss mit Wechselrichter-Einstellungen übereinstimmen)",
-                "fr": "Puissance de charge maximale du réseau (doit correspondre aux paramètres de l'onduleur)",
-                "it": "Potenza di carica massima dalla rete (deve corrispondere alle impostazioni dell'inverter)",
-                "sv": "Maximal nätladdningseffekt (måste matcha växelriktarinställningar)",
-                "no": "Maksimal nettladeeffekt (må samsvare med vekselretterinnstillinger)",
-                "es": "Potencia de carga de red máxima (debe coincidir con configuración del inversor)",
-                "da": "Maksimal netopladningseffekt (skal matche inverterindstillinger)",
-                "ru": "Максимальная мощность зарядки от сети (должна соответствовать настройкам инвертора)",
-                "pl": "Maksymalna moc ładowania z sieci (musi odpowiadać ustawieniom falownika)"
+                "en": "Grid charging also respects the battery limit.",
+                "de": "Für Netzladung gilt zusätzlich das Batterielimit."
               },
               "value": 6,
               "min": 1,
-              "max": 10,
+              "max": 6,
               "step": 0.5,
               "units": {
                 "en": "kW"
               }
-            },
-            {
-              "id": "min_soc_threshold",
-              "type": "number",
-              "label": {
-                "en": "Empty Battery Threshold (%)",
-                "nl": "Lege Batterij Drempel (%)",
-                "de": "Leere Batterie Schwelle (%)",
-                "fr": "Seuil de Batterie Vide (%)",
-                "it": "Soglia Batteria Vuota (%)",
-                "sv": "Tom Batteri Tröskel (%)",
-                "no": "Tom Batteri Terskel (%)",
-                "es": "Umbral de Batería Vacía (%)",
-                "da": "Tom Batteri Tærskel (%)",
-                "ru": "Порог Пустой Батареи (%)",
-                "pl": "Próg Pustej Baterii (%)"
-              },
-              "hint": {
-                "en": "When battery SoC reaches this level, charge log is cleared (battery considered empty)",
-                "nl": "Wanneer batterij SoC dit niveau bereikt, wordt het laadlogboek gewist (batterij wordt als leeg beschouwd)",
-                "de": "Wenn Batterie-SoC dieses Niveau erreicht, wird das Ladeprotokoll gelöscht (Batterie gilt als leer)",
-                "fr": "Lorsque le SoC de la batterie atteint ce niveau, le journal de charge est effacé (batterie considérée vide)",
-                "it": "Quando il SoC della batteria raggiunge questo livello, il registro di carica viene cancellato (batteria considerata vuota)",
-                "sv": "När batteriets SoC når denna nivå rensas laddloggen (batteriet anses tomt)",
-                "no": "Når batteriet SoC når dette nivået, tømmes laddeloggen (batteriet anses som tomt)",
-                "es": "Cuando el SoC de la batería alcanza este nivel, se borra el registro de carga (batería considerada vacía)",
-                "da": "Når batteriet SoC når dette niveau, ryddes opladningsloggen (batteriet betragtes som tomt)",
-                "ru": "Когда SoC батареи достигает этого уровня, журнал зарядки очищается (батарея считается пустой)",
-                "pl": "Gdy SoC baterii osiągnie ten poziom, dziennik ładowania zostanie wyczyszczony (bateria uważana za pustą)"
-              },
-              "value": 7,
-              "min": 0,
-              "max": 20,
-              "step": 1,
-              "units": "%"
-            },
-            {
-              "id": "expensive_price_factor",
-              "type": "number",
-              "label": {
-                "en": "Expensive Price Factor",
-                "nl": "Dure Prijs Factor",
-                "de": "Teurer Preis Faktor",
-                "fr": "Facteur de Prix Élevé",
-                "it": "Fattore Prezzo Elevato",
-                "sv": "Dyrt Pris Faktor",
-                "no": "Dyr Pris Faktor",
-                "es": "Factor de Precio Alto",
-                "da": "Dyr Pris Faktor",
-                "ru": "Фактор Высокой Цены",
-                "pl": "Współczynnik Wysokiej Ceny"
-              },
-              "hint": {
-                "en": "Intervals with prices above (average × factor) are considered expensive (e.g., 1.05 = 5% above average)",
-                "nl": "Intervallen met prijzen boven (gemiddelde × factor) worden als duur beschouwd (bijv. 1.05 = 5% boven gemiddelde)",
-                "de": "Intervalle mit Preisen über (Durchschnitt × Faktor) gelten als teuer (z.B. 1.05 = 5% über Durchschnitt)",
-                "fr": "Les intervalles avec des prix supérieurs à (moyenne × facteur) sont considérés comme chers (par ex. 1.05 = 5% au-dessus de la moyenne)",
-                "it": "Gli intervalli con prezzi superiori a (media × fattore) sono considerati costosi (ad es. 1.05 = 5% sopra la media)",
-                "sv": "Intervaller med priser över (genomsnitt × faktor) anses dyra (t.ex. 1.05 = 5% över genomsnitt)",
-                "no": "Intervaller med priser over (gjennomsnitt × faktor) anses som dyre (f.eks. 1.05 = 5% over gjennomsnitt)",
-                "es": "Intervalos con precios superiores a (promedio × factor) se consideran caros (ej. 1.05 = 5% sobre el promedio)",
-                "da": "Intervaller med priser over (gennemsnit × faktor) betragtes som dyre (f.eks. 1.05 = 5% over gennemsnit)",
-                "ru": "Интервалы с ценами выше (среднее × фактор) считаются дорогими (напр. 1.05 = 5% выше среднего)",
-                "pl": "Przedziały z cenami powyżej (średnia × współczynnik) są uważane za drogie (np. 1.05 = 5% powyżej średniej)"
-              },
-              "value": 1.05,
-              "min": 1,
-              "max": 1.5,
-              "step": 0.01,
-              "units": {
-                "en": "×"
-              }
-            },
-            {
-              "id": "min_profit_cent_per_kwh",
-              "type": "number",
-              "label": {
-                "en": "Minimum profit (inactive)",
-                "nl": "Minimale winst (inactief)",
-                "de": "Mindestgewinn (inaktiv)",
-                "fr": "Profit minimum (inactif)",
-                "it": "Profitto minimo (inattivo)",
-                "sv": "Minsta vinst (inaktiv)",
-                "no": "Minste fortjeneste (inaktiv)",
-                "es": "Beneficio mínimo (inactivo)",
-                "da": "Minimumsfortjeneste (inaktiv)",
-                "ru": "Минимальная прибыль (неактивно)",
-                "pl": "Minimalny zysk (nieaktywny)"
-              },
-              "hint": {
-                "en": "Legacy value only. Does not affect planning or control.",
-                "nl": "Oude waarde. Geen invloed op planning of aansturing.",
-                "de": "Altwert ohne Einfluss auf Planung oder Steuerung.",
-                "fr": "Ancienne valeur sans effet sur la planification ou la commande.",
-                "it": "Valore precedente senza effetto sulla pianificazione o sul controllo.",
-                "sv": "Tidigare värde. Påverkar inte planering eller styrning.",
-                "no": "Tidligere verdi. Påvirker ikke planlegging eller styring.",
-                "es": "Valor anterior sin efecto en la planificación ni el control.",
-                "da": "Tidligere værdi. Påvirker ikke planlægning eller styring.",
-                "ru": "Старое значение не влияет на планирование и управление.",
-                "pl": "Dawna wartość nie wpływa na planowanie ani sterowanie."
-              },
-              "value": 6,
-              "min": 0,
-              "max": 20,
-              "step": 0.5,
-              "units": {
-                "en": "ct/kWh",
-                "nl": "ct/kWh",
-                "de": "ct/kWh",
-                "fr": "ct/kWh",
-                "it": "ct/kWh",
-                "sv": "öre/kWh",
-                "no": "øre/kWh",
-                "es": "ct/kWh",
-                "da": "øre/kWh",
-                "ru": "цент/кВтч",
-                "pl": "gr/kWh"
-              }
-            },
+            }
+          ]
+        },
+        {
+          "type": "group",
+          "label": {
+            "en": "Forecast",
+            "de": "Prognose"
+          },
+          "children": [
             {
               "id": "forecast_days",
               "type": "number",
@@ -662,19 +544,43 @@
         {
           "type": "group",
           "label": {
-            "en": "System Configuration",
-            "nl": "Systeemconfiguratie",
-            "de": "Systemkonfiguration",
-            "fr": "Configuration Système",
-            "it": "Configurazione del Sistema",
-            "sv": "Systemkonfiguration",
-            "no": "Systemkonfigurasjon",
-            "es": "Configuración del Sistema",
-            "da": "Systemkonfiguration",
-            "ru": "Конфигурация Системы",
-            "pl": "Konfiguracja Systemu"
+            "en": "Advanced",
+            "de": "Erweitert"
           },
           "children": [
+            {
+              "id": "pv_kickstart",
+              "type": "checkbox",
+              "value": true,
+              "label": {
+                "en": "Automatic PV kickstart",
+                "de": "Automatischer PV-Kickstart"
+              }
+            },
+            {
+              "id": "pv_detection_w",
+              "type": "number",
+              "value": 50,
+              "min": 20,
+              "max": 300,
+              "step": 1,
+              "label": {
+                "en": "PV detection (W)",
+                "de": "PV-Erkennung (W)"
+              }
+            },
+            {
+              "id": "grid_tolerance_w",
+              "type": "number",
+              "value": 50,
+              "min": 20,
+              "max": 300,
+              "step": 1,
+              "label": {
+                "en": "Grid tolerance (W)",
+                "de": "Netztoleranz (W)"
+              }
+            },
             {
               "id": "polling_interval",
               "type": "number",
@@ -692,21 +598,12 @@
                 "pl": "Interwał Odpytywania"
               },
               "hint": {
-                "en": "How often to check for optimization triggers (10-59 seconds, recommended: 30s). Restart required after change.",
-                "nl": "Hoe vaak om te controleren op optimalisatie triggers (10-59 seconden, aanbevolen: 30s). Herstart vereist na wijziging.",
-                "de": "Wie oft auf Optimierungs-Trigger geprüft wird (10-59 Sekunden, empfohlen: 30s). Neustart nach Änderung erforderlich.",
-                "fr": "Fréquence de vérification des déclencheurs d'optimisation (10-59 secondes, recommandé: 30s). Redémarrage requis après modification.",
-                "it": "Frequenza di controllo dei trigger di ottimizzazione (10-59 secondi, consigliato: 30s). Riavvio richiesto dopo la modifica.",
-                "sv": "Hur ofta optimeringstriggers ska kontrolleras (10-59 sekunder, rekommenderat: 30s). Omstart krävs efter ändring.",
-                "no": "Hvor ofte optimeringsutløsere skal sjekkes (10-59 sekunder, anbefalt: 30s). Omstart nødvendig etter endring.",
-                "es": "Con qué frecuencia verificar los activadores de optimización (10-59 segundos, recomendado: 30s). Se requiere reinicio después del cambio.",
-                "da": "Hvor ofte optimeringstriggers skal kontrolleres (10-59 sekunder, anbefalet: 30s). Genstart påkrævet efter ændring.",
-                "ru": "Как часто проверять триггеры оптимизации (10-59 секунд, рекомендуется: 30с). Требуется перезапуск после изменения.",
-                "pl": "Jak często sprawdzać wyzwalacze optymalizacji (10-59 sekund, zalecane: 30s). Wymagany restart po zmianie."
+                "en": "Seconds. Applied without restart.",
+                "de": "Sekunden. Übernahme ohne Neustart."
               },
               "value": 30,
               "min": 10,
-              "max": 59,
+              "max": 60,
               "step": 1,
               "units": {
                 "en": "seconds",
@@ -723,6 +620,11 @@
               }
             }
           ]
+        }
+      ],
+      "repair": [
+        {
+          "id": "relink"
         }
       ],
       "id": "energy-optimizer"
@@ -831,7 +733,12 @@
               },
               "value": 60,
               "min": 10,
-              "max": 3600
+              "max": 300,
+              "step": 1,
+              "hint": {
+                "en": "Seconds. Applied without restart.",
+                "de": "Sekunden. Übernahme ohne Neustart."
+              }
             }
           ]
         }
@@ -1070,6 +977,13 @@
               "value": 20,
               "label": {
                 "en": "Polling interval in seconds"
+              },
+              "min": 10,
+              "max": 300,
+              "step": 1,
+              "hint": {
+                "en": "Seconds. Applied without restart.",
+                "de": "Sekunden. Übernahme ohne Neustart."
               }
             }
           ]
@@ -1103,6 +1017,20 @@
               },
               "hint": {
                 "en": "The maximum power in Watt the inverter is allowed to charge the battery from the grid."
+              },
+              "step": 1
+            },
+            {
+              "id": "native_return",
+              "type": "checkbox",
+              "value": false,
+              "label": {
+                "en": "Native return (Internal, grid off)",
+                "de": "Native Rückgabe (Internal, Netz aus)"
+              },
+              "hint": {
+                "en": "Disable for custom defaults.",
+                "de": "Für eigene Standardwerte deaktivieren."
               }
             },
             {
@@ -1117,7 +1045,8 @@
               },
               "hint": {
                 "en": "Set the default maximum grid charging power in watts. This value will be used when the inverter is reset to standard operations after grid charging. The standard value is 0 watts and should only be changed if you know what you are doing."
-              }
+              },
+              "step": 1
             },
             {
               "id": "default_soc_strategy",
@@ -1466,7 +1395,12 @@
               },
               "value": 60,
               "min": 10,
-              "max": 3600
+              "max": 300,
+              "step": 1,
+              "hint": {
+                "en": "Seconds. Applied without restart.",
+                "de": "Sekunden. Übernahme ohne Neustart."
+              }
             }
           ]
         }

@@ -1,5 +1,8 @@
 'use strict';
 
+const { zone } = require('../../../lib/settings-policy');
+const { getMinutesSinceMidnightInTimeZone } = require('../sunrise-core');
+
 const { houseLoadWatts } = require('../house-load');
 
 const {
@@ -52,7 +55,7 @@ async function collectCurrentData(host) {
 
   try {
     const now = new Date();
-    const minutesSinceMidnight = now.getHours() * 60 + now.getMinutes();
+    const minutesSinceMidnight = getMinutesSinceMidnightInTimeZone(now, zone(host));
     const intervalIndex = Math.floor(minutesSinceMidnight / INTERVAL_MINUTES); // 0-95
     let solarDevice;
     let gridDevice;

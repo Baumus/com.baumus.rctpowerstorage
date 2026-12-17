@@ -14,7 +14,11 @@ module.exports = class EnergyOptimizerDriver extends Homey.Driver {
   /**
    * onPair is called when a user starts pairing a device
    */
-  async onPair(session) {
+  async onRepair(session, device) {
+    await this.onPair(session, device);
+  }
+
+  async onPair(session, repairDevice) {
     this.log('Energy Optimizer pairing started');
     let deviceConfig = null;
 
@@ -92,32 +96,11 @@ module.exports = class EnergyOptimizerDriver extends Homey.Driver {
         throw new Error('Battery Device ID is required');
       }
 
-      // Optional: Verify that the devices exist
-      try {
-        const drivers = this.homey.drivers.getDrivers();
-        let batteryFound = false;
-
-        for (const driver of Object.values(drivers)) {
-          const devices = driver.getDevices();
-
-          for (const device of devices) {
-            if (device.getData().id === data.battery_device_id) {
-              batteryFound = true;
-              this.log(`Found battery device: ${device.getName()}`);
-              break;
-            }
-          }
-
-          if (batteryFound) break;
-        }
-
-        if (!batteryFound) {
-          this.log('Warning: Battery device ID not found in existing devices');
-          // Don't fail - user might know what they're doing
-        }
-      } catch (error) {
-        this.error('Error validating devices:', error);
-        // Don't fail validation
+      const drivers = Object.values(this.homey.drivers.getDrivers());
+      for (const [key, type] of [['battery_device_id', 'rct-power-storage-dc'],
+        ['solar_device_id', 'solar-panel'], ['grid_device_id', 'grid-meter']]) {
+        if (data[key] && !drivers.some((driver) => driver.id === type
+          && driver.getDevices().some((item) => item.getData().id === data[key]))) throw new Error('Invalid device: ' + key);
       }
 
       // Store the configuration
@@ -133,7 +116,17 @@ module.exports = class EnergyOptimizerDriver extends Homey.Driver {
         },
       };
 
-      this.log('Device config prepared:', deviceConfig);
+      if (repairDevice) {
+        if (repairDevice.getCapabilityValue('onoff') !== false || repairDevice.releasePending
+          || repairDevice.controlledBattery || repairDevice.getStoreValue('controlled_battery')) {
+          throw new Error('Switch off optimizer and wait for return before relinking.');
+        }
+        await repairDevice.setSettings(deviceConfig.settings);
+        repairDevice._invalidateDeviceCache();
+        repairDevice.currentStrategy = null;
+        repairDevice.lastMeterReading = null;
+        repairDevice.liveEnergyState = null;
+      }
       return true;
     });
 

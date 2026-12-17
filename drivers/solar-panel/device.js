@@ -45,8 +45,8 @@ module.exports = class MyDevice extends RCTDevice {
    * @param {string[]} event.changedKeys An array of keys changed since the previous version
    * @returns {Promise<string|void>} return a custom message that will be displayed
    */
-  async onSettings({ oldSettings, newSettings, changedKeys }) {
-    this.log('MyDevice settings where changed');
+  async onSettings(settings) {
+    this.applyPollingSetting(settings);
   }
 
   /**

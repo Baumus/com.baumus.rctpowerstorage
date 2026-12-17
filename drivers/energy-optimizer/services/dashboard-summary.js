@@ -1,5 +1,7 @@
 'use strict';
 
+const policy = require('../../../lib/settings-policy');
+
 const { BATTERY_MODE } = require('../strategy-execution-core');
 const { summarizeSavingsHistory } = require('./savings-history');
 
@@ -89,7 +91,7 @@ function formatDisplayDateTime(host, value) {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-    timeZone: 'Europe/Berlin',
+    timeZone: policy.zone(host),
   });
 }
 
@@ -403,7 +405,7 @@ function buildDashboardSummary(host, strategyOverride = null) {
   const activeDischargeInterval = findActiveInterval(strategy.dischargeIntervals, now);
   const nextChargeInterval = findNextInterval(strategy.chargeIntervals, now);
   const nextDischargeInterval = findNextInterval(strategy.dischargeIntervals, now);
-  const realizedSavings = summarizeSavingsHistory(host.savingsHistory, now);
+  const realizedSavings = summarizeSavingsHistory(host.savingsHistory, now, policy.zone(host));
   const hasLiveMeasurements = !!(host.liveEnergyState && (
     Number.isFinite(host.liveEnergyState.gridPowerW)
     || Number.isFinite(host.liveEnergyState.solarPowerW)
@@ -411,6 +413,9 @@ function buildDashboardSummary(host, strategyOverride = null) {
   ));
 
   return {
+    timeZone: policy.zone(host),
+    roundTripPercent: Number.isFinite(host.normalizedEfficiencyLoss) ? 100 * (1 - host.normalizedEfficiencyLoss) ** 2 : null,
+    gridLimitW: strategy.effectiveGridW ?? null,
     generatedAt: now.toISOString(),
     optimizer: {
       enabled: optimizerEnabled,

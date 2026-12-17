@@ -1,5 +1,7 @@
 'use strict';
 
+const policy = require('../../../lib/settings-policy');
+
 const { slotStart } = require('../price-recovery-core');
 
 const reserve = require('./reserve');
@@ -7,10 +9,7 @@ const delivery = require('./slot-delivery');
 const { decideBatteryMode, BATTERY_MODE, canGridCharge } = require('../strategy-execution-core');
 const {
   INTERVAL_MINUTES,
-  DEFAULT_MIN_SOC_THRESHOLD,
   DEFAULT_TARGET_SOC,
-  GRID_SOLAR_THRESHOLD_W,
-  GRID_CONSUMPTION_THRESHOLD_W,
 } = require('../constants');
 const {
   getMinutesSinceMidnightInTimeZone,
@@ -18,18 +17,17 @@ const {
   isMinuteInWindow,
 } = require('../sunrise-core');
 
-const PV_START_THRESHOLD_W = 50;
+const pvThreshold = (host) => host.getSettingOrDefault('pv_detection_w', 50);
 const PV_KICKSTART_DURATION_MS = 5 * 60 * 1000; // 5 minutes
 const PV_KICKSTART_WINDOW_END_MIN = 11 * 60 + 30; // 11:30 Europe/Berlin
 const PV_KICKSTART_RECOVERY_WINDOW_END_MIN = 14 * 60; // 14:00 Europe/Berlin
 const PV_KICKSTART_RETRY_COOLDOWN_MS = 20 * 60 * 1000; // 20 minutes
 const PV_KICKSTART_MAX_ATTEMPTS_PER_DAY = 4;
 const PV_KICKSTART_RECOVERY_MIN_PEAK_W = 300;
-const PV_KICKSTART_TIMEZONE = 'Europe/Berlin';
 
-function getBerlinDateKey(date) {
+function localDateKey(host, date) {
   const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: PV_KICKSTART_TIMEZONE,
+    timeZone: policy.zone(host),
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -41,9 +39,9 @@ function getBerlinDateKey(date) {
   return `${year}-${month}-${day}`;
 }
 
-function getBerlinMinutesSinceMidnight(date) {
+function localMinutes(host, date) {
   const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: PV_KICKSTART_TIMEZONE,
+    timeZone: policy.zone(host),
     hour: '2-digit',
     minute: '2-digit',
     hour12: false,
@@ -91,7 +89,8 @@ function scheduleKickstart(host, epoch, slot) {
 }
 
 function shouldKickstartPv(host, now, solarProductionW, sunriseMinutes) {
-  const minutes = getBerlinMinutesSinceMidnight(now);
+  if (host.getSetting?.('pv_kickstart') === false) return false;
+  const minutes = localMinutes(host, now);
   if (!Number.isFinite(minutes)) return false;
 
   const inMorningWindow = Number.isFinite(sunriseMinutes) && minutes >= sunriseMinutes
@@ -101,13 +100,13 @@ function shouldKickstartPv(host, now, solarProductionW, sunriseMinutes) {
 
   if (!Number.isFinite(solarProductionW) || solarProductionW < 0) return false;
 
-  const todayKey = getBerlinDateKey(now);
+  const todayKey = localDateKey(host, now);
   if (host?.pvKickstartPeakDateKey !== todayKey) {
     host.pvKickstartPeakDateKey = todayKey;
     host.pvKickstartPeakWToday = 0;
   }
   host.pvKickstartPeakWToday = Math.max(host?.pvKickstartPeakWToday || 0, solarProductionW);
-  if (solarProductionW > PV_START_THRESHOLD_W) return false;
+  if (solarProductionW > pvThreshold(host)) return false;
 
   if (host?.pvKickstartAttemptDateKey !== todayKey) {
     host.pvKickstartAttemptDateKey = todayKey;
@@ -159,13 +158,13 @@ function getSunrisePriorityContext(host, now) {
   const geolocation = host?._sunriseGeolocation || getHomeyGeolocationSnapshot(host);
   const estimate = resolveSunriseEstimate({
     date: now,
-    timeZone: PV_KICKSTART_TIMEZONE,
+    timeZone: policy.zone(host),
     geolocation,
     productionHistory: host?.productionHistory || {},
     intervalMinutes: INTERVAL_MINUTES,
   });
 
-  const currentMinutes = getMinutesSinceMidnightInTimeZone(now, PV_KICKSTART_TIMEZONE);
+  const currentMinutes = getMinutesSinceMidnightInTimeZone(now, policy.zone(host));
   const sunriseMinutes = Number.isFinite(estimate?.minutes) ? estimate.minutes : null;
   if (!Number.isFinite(currentMinutes) || !Number.isFinite(sunriseMinutes)) {
     return {
@@ -253,7 +252,7 @@ async function checkActiveSoc(host, epoch) {
     return handback(host, epoch, 'Unknown SoC');
   }
   const target = gridTarget(host);
-  if (value <= reserve.CUTOFF || (host.delivery?.reserve && mode === BATTERY_MODE.CHARGE && value >= reserve.FLOOR)) {
+  if (value <= reserve.CUTOFF || (host.delivery?.reserve && mode === BATTERY_MODE.CHARGE && value >= policy.floor(host))) {
     return handback(host, epoch, 'Reserve boundary reached');
   }
   if (mode === BATTERY_MODE.CHARGE && !canGridCharge(value, target)) {
@@ -272,7 +271,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
   const precedingRelease = host.ownerRelease;
   host.log('\n🔄 === EXECUTING OPTIMIZATION STRATEGY ===');
   let now = new Date();
-  host.log(`Timestamp: ${now.toLocaleString('de-DE', { timeZone: 'Europe/Berlin' })}`);
+  host.log(`Timestamp: ${now.toLocaleString('de-DE', { timeZone: policy.zone(host) })}`);
 
   if (host.controlStopped || (host.controlStopped == null && !host.getCapabilityValue('onoff'))) {
     host.log('⚠️ Optimizer is disabled, skipping execution');
@@ -299,7 +298,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
         day: '2-digit',
         hour: '2-digit',
         minute: '2-digit',
-        timeZone: 'Europe/Berlin',
+        timeZone: policy.zone(host),
       });
       await host.setCapabilityValueIfChanged('next_charge_start', formattedTime);
     } else {
@@ -359,7 +358,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
   }
   now = new Date();
   const batteryPower = host.getCapabilitySafe(batteryDevice, 'measure_power');
-  const minSocThresholdPercent = parseFloat(host.getSettingOrDefault('min_soc_threshold', DEFAULT_MIN_SOC_THRESHOLD));
+  const minSocThresholdPercent = policy.floor(host);
   const sunrisePriority = getSunrisePriorityContext(host, now);
   if (sunrisePriority.active) {
     const hours = Math.floor(sunrisePriority.sunriseMinutes / 60).toString().padStart(2, '0');
@@ -379,17 +378,18 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
     targetSocPercent: gridTarget(host),
     minSocThresholdPercent,
     thresholds: {
-      solarThreshold: GRID_SOLAR_THRESHOLD_W,
-      consumptionThreshold: GRID_CONSUMPTION_THRESHOLD_W,
+      pvThreshold: pvThreshold(host),
+      solarThreshold: -(host.getSettingOrDefault('grid_tolerance_w', 50)),
+      consumptionThreshold: host.getSettingOrDefault('grid_tolerance_w', 50),
     },
     sunrisePriority,
     intervalMinutes: INTERVAL_MINUTES,
   });
 
-  if (inputs?.reserveOnly && (decision.mode === BATTERY_MODE.IDLE || currentSocPercent > reserve.FLOOR)) return false;
+  if (inputs?.reserveOnly && (decision.mode === BATTERY_MODE.IDLE || currentSocPercent > policy.floor(host))) return false;
   const base = inputs?.reserveOnly ? { mode: BATTERY_MODE.CONSTANT, intervalIndex: decision.intervalIndex } : decision;
   decision = reserve.protect(base, currentSocPercent, inputs?.capacity, gridTarget(host),
-    host.getStoreValue?.('grid_attempt_until') > Date.now());
+    host.getStoreValue?.('grid_attempt_until') > Date.now(), policy.floor(host));
 
   // PV kickstart:
   // Some inverter setups won't start PV generation while in CONSTANT.
@@ -397,7 +397,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
   const eligible = shouldKickstartPv(host, now, solarProductionW, sunrisePriority.sunriseMinutes);
   const kickstart = !decision.reserve && !attempt && decision.mode === BATTERY_MODE.CONSTANT && eligible;
   if (kickstart) {
-    const minutes = getBerlinMinutesSinceMidnight(now);
+    const minutes = localMinutes(host, now);
     const phaseLabel = Number.isFinite(minutes) && minutes > PV_KICKSTART_WINDOW_END_MIN
       ? 'recovery window'
       : 'morning window';
@@ -405,7 +405,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
     decision = {
       ...decision,
       mode: BATTERY_MODE.NORMAL,
-      reason: `PV kickstart (PV <= ${PV_START_THRESHOLD_W} W, ${phaseLabel}, `
+      reason: `PV kickstart (PV <= ${pvThreshold(host)} W, ${phaseLabel}, `
         + `attempt ${host.pvKickstartAttemptsToday + 1}/${PV_KICKSTART_MAX_ATTEMPTS_PER_DAY}) → NORMAL for ${Math.round(PV_KICKSTART_DURATION_MS / 60000)} min`,
     };
   }
@@ -469,7 +469,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
       const fresh = await sampleSoc(host, batteryDevice, true);
       if (host.controlStopped || host.deleted || host.controlEpoch !== epoch) return false;
       if (!valid() || fresh.value === null || fresh.value <= reserve.CUTOFF
-        || (decision.mode === BATTERY_MODE.NORMAL && fresh.value <= reserve.FLOOR)
+        || (decision.mode === BATTERY_MODE.NORMAL && fresh.value <= policy.floor(host))
         || (decision.reserve && decision.mode === BATTERY_MODE.CHARGE && fresh.value > currentSocPercent)
         || (decision.mode === BATTERY_MODE.CHARGE && !canGridCharge(fresh.value, gridTarget(host)))) {
         if (decision.slot && host.delivery === decision.slot) delivery.stop(host);

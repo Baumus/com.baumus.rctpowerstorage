@@ -1,5 +1,7 @@
 'use strict';
 
+const policy = require('../../../lib/settings-policy');
+
 const {
   createChargeEntry,
   createDischargeEntry,
@@ -119,7 +121,7 @@ async function trackBatteryCharging(host, batteryPower) {
     };
 
     // Check if battery is considered empty - if so, clear the log
-    const minSocThreshold = typeof host.getSetting === 'function' ? (host.getSetting('min_soc_threshold') ?? 7) : 7;
+    const minSocThreshold = 7;
     if (shouldClearChargeLog(currentSoc, minSocThreshold, host.batteryChargeLog.length)) {
       if (typeof host.log === 'function') {
         host.log(`🔄 Battery at ${currentSoc.toFixed(1)}% (≤ ${minSocThreshold}%) - clearing charge log (${host.batteryChargeLog.length} entries)`);
@@ -181,7 +183,7 @@ async function trackBatteryCharging(host, batteryPower) {
           timestamp,
         });
         host.batteryChargeLog.push(entry);
-        host.savingsHistory = updateSavingsHistoryWithEntry(host.savingsHistory, entry);
+        host.savingsHistory = updateSavingsHistoryWithEntry(host.savingsHistory, entry, policy.zone(host));
       }
     }
 

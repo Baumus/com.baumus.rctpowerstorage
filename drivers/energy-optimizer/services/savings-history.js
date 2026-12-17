@@ -5,12 +5,12 @@ const { calculateDischargeProfit } = require('../battery-cost-core');
 const DISPLAY_TIME_ZONE = 'Europe/Berlin';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function getBerlinDateParts(value) {
+function getBerlinDateParts(value, zone = DISPLAY_TIME_ZONE) {
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return null;
 
   const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: DISPLAY_TIME_ZONE,
+    timeZone: zone,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
@@ -24,8 +24,8 @@ function getBerlinDateParts(value) {
   return { year, month, day };
 }
 
-function getBerlinDayKey(value) {
-  const parts = getBerlinDateParts(value);
+function getBerlinDayKey(value, zone) {
+  const parts = getBerlinDateParts(value, zone);
   return parts ? `${parts.year}-${parts.month}-${parts.day}` : null;
 }
 
@@ -63,9 +63,9 @@ function getRealizedSavingsForDischarge(entry) {
   return result.worthIt ? result.profit : 0;
 }
 
-function updateSavingsHistoryWithEntry(history, entry) {
+function updateSavingsHistoryWithEntry(history, entry, zone) {
   const nextHistory = { ...(history || {}) };
-  const dayKey = getBerlinDayKey(entry?.timestamp);
+  const dayKey = getBerlinDayKey(entry?.timestamp, zone);
 
   if (!dayKey || entry?.type !== 'discharge') {
     return nextHistory;
@@ -87,13 +87,13 @@ function updateSavingsHistoryWithEntry(history, entry) {
   return nextHistory;
 }
 
-function rebuildSavingsHistoryFromChargeLog(chargeLog) {
-  return (Array.isArray(chargeLog) ? chargeLog : []).reduce((history, entry) => updateSavingsHistoryWithEntry(history, entry), {});
+function rebuildSavingsHistoryFromChargeLog(chargeLog, zone) {
+  return (Array.isArray(chargeLog) ? chargeLog : []).reduce((history, entry) => updateSavingsHistoryWithEntry(history, entry, zone), {});
 }
 
-function summarizeSavingsHistory(history, now = new Date()) {
+function summarizeSavingsHistory(history, now = new Date(), zone) {
   const entries = Object.values(history || {});
-  const currentDayKey = getBerlinDayKey(now);
+  const currentDayKey = getBerlinDayKey(now, zone);
   const currentDayNumber = getDayNumberFromKey(currentDayKey);
   const currentMonthKey = currentDayKey ? currentDayKey.slice(0, 7) : null;
 

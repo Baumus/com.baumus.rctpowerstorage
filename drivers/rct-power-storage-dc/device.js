@@ -1,5 +1,7 @@
 'use strict';
 
+const { returnMode } = require('../../lib/settings-policy');
+
 const towerSoc = require('../../lib/tower-soc');
 const modeControl = require('./mode-control');
 const { acquiredAt, recordPower } = require('../../lib/power-sample');
@@ -7,6 +9,12 @@ const RCTDevice = require('../../lib/rct-device');
 const { Identifier, SOCStrategy } = require('../../lib/rctjavalib/datagram');
 
 class MyDevice extends RCTDevice {
+
+  // Existing devices retain their custom settings on upgrade.
+  async onAdded() {
+    await this.setSettings({ native_return: true });
+  }
+
 
   /**
    * onInit is called when the device is initialized.
@@ -395,6 +403,13 @@ class MyDevice extends RCTDevice {
   }
 
   async onSettings(settings) {
+    if (settings.changedKeys.some((key) => key.startsWith('default_') || key === 'native_return'
+      || key === 'max_grid_charge_power' || key === 'enable_inverter_management')) {
+      const next = { ...this.getSettings(), ...settings.newSettings };
+      if (next.enable_inverter_management !== false || settings.changedKeys.some((key) => key !== 'enable_inverter_management')) {
+        returnMode(next);
+      }
+    }
     this.applyPollingSetting(settings);
   }
 
@@ -471,9 +486,13 @@ class MyDevice extends RCTDevice {
     if (!isEnabled) {
       throw new Error('Inverter Management is disabled. Enable it in the device settings to use this action.');
     }
-    const defaultMaxGridChargePower = await this.getSetting('default_max_grid_charge_power');
-    const defaultSocStrategy = await this.getSetting('default_soc_strategy');
-    const defaultUseGridPowerEnabled = await this.getSetting('default_use_grid_power_enabled');
+    const [defaultSocStrategy, defaultMaxGridChargePower, defaultUseGridPowerEnabled] = returnMode({
+      native_return: this.getSetting('native_return'),
+      default_soc_strategy: this.getSetting('default_soc_strategy'),
+      default_max_grid_charge_power: this.getSetting('default_max_grid_charge_power'),
+      default_use_grid_power_enabled: this.getSetting('default_use_grid_power_enabled'),
+      max_grid_charge_power: this.getSetting('max_grid_charge_power'),
+    });
 
     let step = 'connection';
     try {

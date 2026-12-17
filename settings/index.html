@@ -690,6 +690,7 @@
         }
 
         function renderDashboardSummary(device, summary) {
+            DISPLAY_TIME_ZONE = summary?.timeZone || 'Europe/Berlin';
             const now = Date.now();
             const state = getOptimizerUiState(device, summary);
             const bat = strategy.batteryStatus || {};
@@ -723,7 +724,7 @@
             const notice = state.planPaused ? label('paused') : expired ? label('expired') : !valid ? label('missing') : '';
             el('dashboardSummaryContainer').innerHTML = `
                 <div class="stamp"><span class="state ${status}">${label('optimizer')} · ${label(status)}</span>
-                    <small>${label('fetched')} ${time(now)} · Berlin</small></div>
+                    <small>${label('fetched')} ${time(now)} · ${esc(DISPLAY_TIME_ZONE)}</small></div>
                 ${notice ? `<div class="notice">${notice}</div>` : ''}
                 <section class="hero">
                     <div class="battery">
@@ -739,13 +740,14 @@
                         <h2>${esc(valid && action?.title || device.capabilities?.optimizer_status || label('unsure'))}</h2>
                         <p>${esc(state.planPaused ? t('settings_page.summary.plan_paused_note') :
                             valid ? summary?.currentReason || action?.detail : label('missing'))}</p>
+                        <p>${locale.startsWith('de') ? 'Gesamtwirkungsgrad' : 'Round trip'}: ${number(summary?.roundTripPercent, '%')} · ${locale.startsWith('de') ? 'Netzladelimit' : 'Grid limit'}: ${number(summary?.gridLimitW, 'W', 0)}</p>
                         <small>${label('flow')}</small>
                         <strong>${esc(state.hasLiveMeasurements && flow?.title || t('settings_page.summary.energy_flow_no_measurements'))}</strong>
                         ${state.hasLiveMeasurements ? `<p>${esc(flow?.detail)}</p>` : ''}
                     </div>
                 </section>
                 <section class="schedule">
-                    <div class="line"><h2>${label('windows')}</h2><small>${label('zone')}</small></div>
+                    <div class="line"><h2>${label('windows')}</h2><small>${esc(DISPLAY_TIME_ZONE)}</small></div>
                     ${rows.slice(0, 3).join('') || `<p>${label(valid ? 'empty' : 'missing')}</p>`}
                     ${valid && summary?.planHorizon?.displayTime ? `<small>${label('until')} ${esc(summary.planHorizon.displayTime)}</small>` : ''}
                 </section>`;
@@ -760,7 +762,7 @@
                     }) : ''}</small></div>`;
         }
 
-        const DISPLAY_TIME_ZONE = 'Europe/Berlin';
+        let DISPLAY_TIME_ZONE = 'Europe/Berlin';
 
         function formatDisplayTime(value, locale = 'en-GB') {
             return new Date(value).toLocaleTimeString(locale, {

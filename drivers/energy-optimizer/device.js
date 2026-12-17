@@ -1,5 +1,7 @@
 'use strict';
 
+const policy = require('../../lib/settings-policy');
+
 const { slotStart } = require('./price-recovery-core');
 const readDecisionInputs = require('./services/decision-inputs');
 const delivery = require('./services/slot-delivery');
@@ -16,7 +18,6 @@ const {
   DEFAULT_MIN_SOC_THRESHOLD,
   DEFAULT_EFFICIENCY_LOSS_PERCENT,
   SOLAR_FEED_IN_TARIFF_EUR_PER_KWH,
-  DEFAULT_EXPENSIVE_PRICE_FACTOR,
   DEFAULT_FORECAST_DAYS,
 } = require('./constants');
 
@@ -41,25 +42,15 @@ const deviceLookupCache = require('./services/device-lookup-cache');
 const deviceUtils = require('./services/device-utils');
 
 // Match the optimizer's numeric controls in driver.compose.json.
-const optimizerRanges = {
-  target_soc: [50, 100],
-  min_soc_threshold: [0, 20],
-  charge_power_kw: [1, 10],
-  battery_efficiency_loss: [0, 25],
-  solar_feed_in_cent_per_kwh: [0, 100],
-  expensive_price_factor: [1, 1.5],
-  forecast_days: [1, 14],
-  daily_fetch_hour: [0, 23],
-};
+const optimizerRanges = policy.ranges;
 
 function validateSettings(settings, changedKeys) {
-  for (const [key, [min, max]] of Object.entries(optimizerRanges)) {
-    const value = settings[key];
-    if (value === undefined && !changedKeys.includes(key)) continue;
-    if (!Number.isFinite(value) || value < min || value > max
-      || (['forecast_days', 'daily_fetch_hour'].includes(key) && !Number.isInteger(value))) {
-      throw new Error(`Invalid setting: ${key} (${min}–${max})`);
-    }
+  for (const key of Object.keys(optimizerRanges)) {
+    if (settings[key] === undefined && !changedKeys.includes(key)) continue;
+    policy.validate(key, settings[key]);
+  }
+  if (changedKeys.includes('pv_kickstart') && typeof settings.pv_kickstart !== 'boolean') {
+    throw new Error('Invalid setting: pv_kickstart');
   }
   for (const key of ['battery_device_id', 'tibber_token', 'tibber_home_id', 'grid_device_id', 'solar_device_id']) {
     const value = settings[key];
@@ -216,15 +207,13 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.normalizedTargetSoc = Math.min(100, Math.max(0, targetSoc)) / 100;
 
     const chargePowerKW = Number(read('charge_power_kw', DEFAULT_CHARGE_POWER_KW));
-    this.normalizedChargePowerKW = chargePowerKW > 0 ? chargePowerKW : DEFAULT_CHARGE_POWER_KW;
+    this.normalizedChargePowerKW = Number.isFinite(chargePowerKW) && chargePowerKW >= 1 ? Math.min(6, chargePowerKW) : DEFAULT_CHARGE_POWER_KW;
 
     const tariff = read('solar_feed_in_cent_per_kwh', null);
     this.solarTariffEurPerKWh = Number.isFinite(tariff) && tariff >= 0 && tariff <= 100 ? tariff / 100 : SOLAR_FEED_IN_TARIFF_EUR_PER_KWH;
     const efficiencyLoss = Number(read('battery_efficiency_loss', DEFAULT_EFFICIENCY_LOSS_PERCENT));
     this.normalizedEfficiencyLoss = Math.min(50, Math.max(0, efficiencyLoss)) / 100;
 
-    const expensivePriceFactor = Number(read('expensive_price_factor', DEFAULT_EXPENSIVE_PRICE_FACTOR));
-    this.normalizedExpensivePriceFactor = expensivePriceFactor > 0 ? expensivePriceFactor : DEFAULT_EXPENSIVE_PRICE_FACTOR;
   }
 
   async onInit() {
@@ -292,6 +281,16 @@ class EnergyOptimizerDevice extends RCTDevice {
     this._negativeCacheTtlMs = 5000; // 5s for not-found
 
     // Normalize and cache numeric settings
+    const migration = {};
+    if (this.getSetting('charge_power_kw') > 6) migration.charge_power_kw = 6;
+    if (!this.getStoreValue('reserve_migrated')) {
+      const legacy = this.getSetting('min_soc_threshold');
+      if (legacy > 10 && legacy <= 20 && Number.isInteger(legacy)
+        && (this.getSetting('reserve_soc') ?? 10) === 10) migration.reserve_soc = legacy;
+    }
+    if (Object.keys(migration).length) await this.setSettings(migration);
+    if (!this.getStoreValue('reserve_migrated')) await this.setStoreValue('reserve_migrated', true);
+    if (this.lifecycle !== lifecycle) return;
     this.normalizeNumericSettings();
 
     // Prune histories to remove stale/invalid entries
@@ -710,12 +709,12 @@ class EnergyOptimizerDevice extends RCTDevice {
       return;
     }
     if (value <= reserve.CUTOFF || (mode === 'CHARGE' && (!strategyExecutionService.belowGridTarget(this, value)
-      || (active?.reserve && value >= reserve.FLOOR)))) {
+      || (active?.reserve && value >= policy.floor(this))))) {
       await this.releaseOverride(true);
       return;
     }
-    if (mode !== 'CHARGE' && value <= reserve.FLOOR && (mode !== 'CONSTANT'
-      || (value <= reserve.REFILL && !(this.getStoreValue('grid_attempt_until') > Date.now())))) {
+    if (mode !== 'CHARGE' && value <= policy.floor(this) && (mode !== 'CONSTANT'
+      || (value <= policy.floor(this) - 1 && !(this.getStoreValue('grid_attempt_until') > Date.now())))) {
       await this.executeOptimizationStrategy(slot, { ...inputs, reserveOnly: true });
       return;
     }
@@ -940,7 +939,7 @@ class EnergyOptimizerDevice extends RCTDevice {
    * Delegates to pure function for testability
    */
   getIntervalOfDay(date) {
-    return getIntervalOfDay(date, INTERVAL_MINUTES);
+    return getIntervalOfDay(date, INTERVAL_MINUTES, policy.zone(this));
   }
 
   /**
@@ -1179,11 +1178,11 @@ class EnergyOptimizerDevice extends RCTDevice {
   }
 
   rebuildSavingsHistoryFromChargeLog(chargeLog = this.batteryChargeLog) {
-    return savingsHistoryService.rebuildSavingsHistoryFromChargeLog(chargeLog);
+    return savingsHistoryService.rebuildSavingsHistoryFromChargeLog(chargeLog, policy.zone(this));
   }
 
   getSavingsHistorySummary(now = new Date()) {
-    return savingsHistoryService.summarizeSavingsHistory(this.savingsHistory, now);
+    return savingsHistoryService.summarizeSavingsHistory(this.savingsHistory, now, policy.zone(this));
   }
 
   /**
@@ -1191,7 +1190,7 @@ class EnergyOptimizerDevice extends RCTDevice {
    */
   async onAdded() {
     this.log('Energy Optimizer Device has been added');
-    this.log('Initial settings:', this.getSettings());
+    this.log('Initial settings:', this.sanitizeSettingsForLog(this.getSettings()));
   }
 
   /**
@@ -1199,6 +1198,7 @@ class EnergyOptimizerDevice extends RCTDevice {
    */
   async onSettings(settings) {
     const { lifecycle } = this;
+    this.validatePolling(settings);
     await this.applyOptimizerSettings(settings);
     if (this.lifecycle === lifecycle) this.applyPollingSetting(settings);
   }
@@ -1209,7 +1209,7 @@ class EnergyOptimizerDevice extends RCTDevice {
     const changes = { ...pending?.changes };
     const priceChange = changedKeys.some((key) => ['tibber_home_id', 'tibber_token', 'daily_fetch_hour'].includes(key));
     const sourceChange = changedKeys.some((key) => ['battery_device_id', 'grid_device_id', 'solar_device_id'].includes(key));
-    if (!priceChange && !sourceChange && !changedKeys.some((key) => Object.keys(optimizerRanges).includes(key))) return;
+    if (!priceChange && !sourceChange && !changedKeys.some((key) => key === 'pv_kickstart' || Object.keys(optimizerRanges).includes(key))) return;
 
     for (const key of changedKeys) {
       if (!(key in newSettings)) throw new Error(`Missing setting: ${key}`);

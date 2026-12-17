@@ -8,7 +8,7 @@ const BUDGET_MS = 500;
 
 // The solver omits zeros and rounds its output. Rebuild both inventories
 // from the actual AC flows instead of trusting reported states or objective.
-function inspect(result, constraints, slots, efficiency, tariff) {
+function inspect(result, constraints, slots, efficiency, tariff, wearEur) {
   if (!result?.feasible || result.bounded === false
     || !Number.isFinite(result.result ?? result.totalCost)) return null;
 
@@ -38,7 +38,7 @@ function inspect(result, constraints, slots, efficiency, tariff) {
     if (!Number.isFinite(stored) || existing < -TOLERANCE || existing > stored + TOLERANCE
       || stored > constraints[`sCap_${t}`].max + TOLERANCE
       || stored < (constraints[`sMin_${t}`]?.min ?? 0) - TOLERANCE) return null;
-    cost += (grid - discharge) * slots[t].total + solar * tariff;
+    cost += (grid - discharge) * slots[t].total + solar * tariff + discharge * wearEur;
   }
 
   if (!Number.isFinite(cost)
@@ -87,7 +87,7 @@ function branchSolar(pending, constraints, { start, end }) {
   pending.push(absorb);
 }
 
-function solveExclusive(model, slots, efficiency, options, start) {
+function solveExclusive(model, slots, efficiency, options, start, wearEur = 0) {
   const tariff = model.variables.sc_0.totalCost;
   const { lpSolver, maxSolves = MAX_SOLVES } = options;
   const pending = [model.constraints];
@@ -101,7 +101,7 @@ function solveExclusive(model, slots, efficiency, options, start) {
     if (before >= deadline || (best && before + longest + 10 >= deadline)) break;
     const constraints = pending.pop();
     const result = lpSolver.Solve({ ...model, constraints });
-    const candidate = inspect(result, constraints, slots, efficiency, tariff);
+    const candidate = inspect(result, constraints, slots, efficiency, tariff, wearEur);
     longest = Math.max(longest, performance.now() - before);
     // A synchronous solve can overrun the search budget. Still validate its
     // result, but never start another solve past the budget or outlive the worker.
@@ -110,7 +110,7 @@ function solveExclusive(model, slots, efficiency, options, start) {
     const { conflicts, cost } = candidate;
     if (!conflicts.length) {
       const { flows, conflict } = absorbSolar(result, constraints, slots.length, efficiency);
-      const checked = inspect(flows, constraints, slots, efficiency, tariff);
+      const checked = inspect(flows, constraints, slots, efficiency, tariff, wearEur);
       if (checked && !checked.conflicts.length && (!best || checked.cost < best.cost)) {
         best = checked;
       }

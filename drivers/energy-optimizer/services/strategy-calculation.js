@@ -1,6 +1,6 @@
 'use strict';
 
-const { FLOOR } = require('./reserve');
+const policy = require('../../../lib/settings-policy');
 
 const { optimizeStrategyWithLp } = require('../plan-worker');
 const {
@@ -12,8 +12,6 @@ const {
   INTERVAL_HOURS,
   DEFAULT_BATTERY_CAPACITY_KWH,
   DEFAULT_TARGET_SOC,
-  DEFAULT_MIN_SOC_THRESHOLD,
-  PRICE_TIMEZONE,
 } = require('../constants');
 const { getBatteryTargetState } = require('./battery-target-state');
 const {
@@ -74,15 +72,15 @@ function getSunriseRecalcTrigger(host, now) {
   const geolocation = getHomeyGeolocationSnapshot(host);
   const estimate = resolveSunriseEstimate({
     date: now,
-    timeZone: PRICE_TIMEZONE,
+    timeZone: policy.zone(host),
     geolocation,
     productionHistory: host.productionHistory || {},
     intervalMinutes: INTERVAL_MINUTES,
   });
 
-  const currentMinutes = getMinutesSinceMidnightInTimeZone(now, PRICE_TIMEZONE);
+  const currentMinutes = getMinutesSinceMidnightInTimeZone(now, policy.zone(host));
   const sunriseMinutes = Number.isFinite(estimate?.minutes) ? estimate.minutes : null;
-  const dateKey = getDateKeyInTimeZone(now, PRICE_TIMEZONE);
+  const dateKey = getDateKeyInTimeZone(now, policy.zone(host));
   let enteredSunriseWindow = false;
 
   if (Number.isFinite(currentMinutes) && Number.isFinite(sunriseMinutes) && dateKey) {
@@ -170,7 +168,7 @@ function getStrategyInputHash(host) {
   const chargePower = host.normalizedChargePowerKW || 0;
   const effLoss = host.normalizedEfficiencyLoss || 0;
   const batteryCapacity = parseFloat(batteryDevice?.getSetting('battery_capacity')) || DEFAULT_BATTERY_CAPACITY_KWH;
-  const minSocThreshold = Number(host.getSettingOrDefault('min_soc_threshold', DEFAULT_MIN_SOC_THRESHOLD)) || 0;
+  const minSocThreshold = policy.floor(host);
   const productionHistory = serializeStrategyInput(host.productionHistory || {});
   const consumptionHistory = serializeStrategyInput(host.consumptionHistory || {});
   const batteryHistory = serializeStrategyInput(host.batteryHistory || {});
@@ -187,6 +185,9 @@ function getStrategyInputHash(host) {
     host.solarTariffEurPerKWh,
     batteryCapacity,
     minSocThreshold,
+    policy.zone(host),
+    host.getSetting?.('wear_cent_kwh'),
+    batteryDevice?.getSetting('max_grid_charge_power'),
     priceSignature,
     productionHistory,
     consumptionHistory,
@@ -280,8 +281,8 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
     targetSoc: maxTargetSoc,
   });
 
-  const minSocThresholdPercent = Number(host.getSettingOrDefault('min_soc_threshold', DEFAULT_MIN_SOC_THRESHOLD));
-  const minSocThreshold = Math.max(FLOOR, Math.min(100, minSocThresholdPercent)) / 100;
+  const minSocThresholdPercent = policy.floor(host);
+  const minSocThreshold = minSocThresholdPercent / 100;
   const configuredMinEnergyKWh = batteryCapacity * minSocThreshold;
   const maxEnergyKWh = targetEnergyKWh;
   const minEnergyKWh = Math.min(
@@ -305,7 +306,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
   host.log(`Battery efficiency loss: ${(BATTERY_EFFICIENCY_LOSS * 100).toFixed(1)}%`);
 
   // Add index and intervalOfDay to all data using pure function
-  const indexedData = enrichPriceData(availableData, INTERVAL_MINUTES);
+  const indexedData = enrichPriceData(availableData, INTERVAL_MINUTES, policy.zone(host));
 
   const avgPrice = indexedData.reduce((sum, p) => sum + p.total, 0) / indexedData.length;
   host.log(`Average price: ${avgPrice.toFixed(4)} €/kWh`);
@@ -328,6 +329,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
       currentSoc,
       targetSoc: maxTargetSoc,
       chargePowerKW,
+      wearEur: (host.getSetting?.('wear_cent_kwh') ?? 0) / 100,
       gridLimitW: batteryDevice.getSetting('max_grid_charge_power'),
       planningTime: now.getTime(),
       gridBlockedUntil: host.getStoreValue?.('grid_attempt_until'),
@@ -340,7 +342,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
         sunriseBiasLevel: 'medium',
         maxBiasKWhPerInterval: 0.15,
         intervalMinutes: INTERVAL_MINUTES,
-        timeZone: 'Europe/Berlin',
+        timeZone: policy.zone(host),
         geolocation,
       },
     },
@@ -371,6 +373,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
     } = lpResult;
 
     host.currentStrategy = {
+      effectiveGridW: Math.min(6000, chargePowerKW * 1000, batteryDevice.getSetting('max_grid_charge_power') ?? 0),
       chargeIntervals,
       chargeDisplayEntries,
       dischargeIntervals,
@@ -407,7 +410,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
         day: '2-digit',
         hour: '2-digit',
         minute: '2-digit',
-        timeZone: 'Europe/Berlin',
+        timeZone: policy.zone(host),
       });
 
       await host.setCapabilityValueIfChanged('next_charge_start', formattedTime);

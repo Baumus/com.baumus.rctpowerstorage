@@ -38,7 +38,7 @@ describe('pooled device lifecycle', function() {
     await a.onUninit();
     await a.onDeleted();
     await a.onUninit();
-    jest.advanceTimersByTime(1000);
+    jest.advanceTimersByTime(10000);
     expect(a.updateDeviceData).toHaveBeenCalledTimes(1);
     expect(b.updateDeviceData).toHaveBeenCalledTimes(2);
     expect(b.conn).toBe(conn);

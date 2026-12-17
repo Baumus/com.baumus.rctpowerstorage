@@ -1,5 +1,7 @@
 'use strict';
 
+const { getMinutesSinceMidnightInTimeZone } = require('./sunrise-core');
+
 /**
  * Time and scheduling logic - pure functions for interval calculations
  * This module handles time-based operations like interval matching,
@@ -12,12 +14,12 @@
  * @param {number} intervalMinutes - Interval duration in minutes (default 15)
  * @returns {number} Interval index (0-based)
  */
-function getIntervalOfDay(date, intervalMinutes = 15) {
+function getIntervalOfDay(date, intervalMinutes = 15, zone) {
   if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
     return -1;
   }
 
-  const minutesSinceMidnight = date.getHours() * 60 + date.getMinutes();
+  const minutesSinceMidnight = zone ? getMinutesSinceMidnightInTimeZone(date, zone) : date.getHours() * 60 + date.getMinutes();
   return Math.floor(minutesSinceMidnight / intervalMinutes);
 }
 
@@ -33,21 +35,12 @@ function getPriceAtTime(timestamp, priceCache, intervalMinutes = 15) {
     return null;
   }
 
-  const targetTime = new Date(timestamp);
-  const targetMinutes = targetTime.getHours() * 60 + targetTime.getMinutes();
-  const targetInterval = Math.floor(targetMinutes / intervalMinutes);
-
+  // Compare absolute slots: the same wall clock time can occur twice.
+  const width = intervalMinutes * 60000;
+  if (!Number.isFinite(width) || width <= 0) return null;
+  const slot = Math.floor(timestamp.getTime() / width);
   for (const priceEntry of priceCache) {
-    const entryTime = new Date(priceEntry.startsAt);
-    const entryMinutes = entryTime.getHours() * 60 + entryTime.getMinutes();
-    const entryInterval = Math.floor(entryMinutes / intervalMinutes);
-
-    if (entryTime.getDate() === targetTime.getDate()
-        && entryTime.getMonth() === targetTime.getMonth()
-        && entryTime.getYear() === targetTime.getYear()
-        && entryInterval === targetInterval) {
-      return priceEntry.total;
-    }
+    if (Math.floor(new Date(priceEntry.startsAt).getTime() / width) === slot) return priceEntry.total;
   }
 
   return null;
@@ -97,7 +90,7 @@ function filterCurrentAndFutureIntervals(priceData, now = new Date(), intervalMi
  * @param {number} intervalMinutes - Interval duration in minutes (default 15)
  * @returns {Array} Price data with added index and intervalOfDay
  */
-function enrichPriceData(priceData, intervalMinutes = 15) {
+function enrichPriceData(priceData, intervalMinutes = 15, zone) {
   if (!priceData || !Array.isArray(priceData)) {
     return [];
   }
@@ -105,7 +98,7 @@ function enrichPriceData(priceData, intervalMinutes = 15) {
   return priceData.map((p, index) => ({
     ...p,
     index,
-    intervalOfDay: getIntervalOfDay(new Date(p.startsAt), intervalMinutes),
+    intervalOfDay: getIntervalOfDay(new Date(p.startsAt), intervalMinutes, zone),
   }));
 }
 
