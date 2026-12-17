@@ -15,5 +15,6 @@
   },
   "getable": true,
   "setable": false,
+  "icon": "/assets/optimizer-status.svg",
   "uiComponent": "sensor"
 }

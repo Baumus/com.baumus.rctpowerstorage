@@ -70,6 +70,57 @@ function formatDisplayDateTime(value, locale = 'de-DE') {
  * a full DOM environment.
  */
 
+describe('Plan detail renderer', () => {
+  const html = require('fs').readFileSync(require.resolve('../settings/index.html'), 'utf8');
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+
+  function render(language, plan) {
+    const dictionary = language === 'de' ? de : require('../locales/en.json');
+    const nodes = { statsContainer: {}, timelineContainer: {} };
+    const context = {
+      document: { getElementById: id => nodes[id] },
+      homey: { __: key => key.split('.').reduce((value, part) => value?.[part], dictionary) },
+      plan, language,
+    };
+    require('vm').runInNewContext(script + `
+      homeyInstance = homey;
+      locale = language;
+      renderStats(plan, {}, { capabilities: { onoff: false } });
+      renderTimeline(plan);
+    `, context);
+    return nodes.statsContainer.innerHTML + nodes.timelineContainer.innerHTML;
+  }
+
+  it.each([
+    ['de', 'Kostenprognose', 'Weitere Intervalle', '0,1234'],
+    ['en', 'Cost forecast', 'More intervals', '0.1234'],
+  ])('keeps all intervals, localized rates and paused status in %s', (lang, title, more, rate) => {
+    const entry = { startsAt: '2026-01-15T12:00:00Z', plannedPriceEurPerKWh: 0.1234 };
+    const result = render(lang, {
+      chargeDisplayEntries: Array(5).fill(entry),
+      expensiveIntervals: Array(13).fill({ ...entry, total: 0.3 }),
+      batteryStatus: { currentSoc: 0.5, targetSoc: 0.8 },
+      plannedCharging: { totalEnergyKWh: 1.5 },
+      economics: { importCostEur: 2, exportRevenueEur: 1, optimizedCost: 1 },
+    });
+    expect(result).toContain('class="paused"');
+    expect(result).toContain(title);
+    expect(result).toContain(rate);
+    expect(result).toContain(more + ' (2)');
+    expect(result).toContain(more + ' (10)');
+    expect(result.match(/class="interval"/g)).toHaveLength(18);
+    expect(result).not.toMatch(/NaN|undefined|settings_page\.|\{\w+\}/);
+  });
+
+  it('distinguishes an empty plan from a battery without scheduled charging', () => {
+    expect(render('de', {})).toContain(de.settings_page.timeline.no_plan);
+    const battery = render('de', { batteryStatus: { currentSoc: 0.9, targetSoc: 0.9 } });
+    expect(battery).toContain(de.settings_page.timeline.no_grid_charging_planned);
+    expect(battery).toContain(de.settings_page.timeline.target_reached_warning);
+    expect(battery).not.toContain('<details>');
+  });
+});
+
 describe('Settings Page Data Rendering', () => {
   describe('Device Status Rendering', () => {
     it('should format device status correctly', () => {

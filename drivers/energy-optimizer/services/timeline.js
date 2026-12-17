@@ -10,6 +10,10 @@ async function logBatteryModeChange(host, mode, details = '') {
     let icon = '';
 
     switch (mode) {
+      case 'RESERVE':
+        message = host.homey.__('status.reserve_requested');
+        icon = '⚡';
+        break;
       case 'CHARGE':
         message = host.homey.__('timeline.charging');
         icon = '⚡';

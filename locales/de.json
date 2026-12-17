@@ -7,6 +7,20 @@
     "home_not_found": "Tibber-Zuhause nicht gefunden"
   },
   "status": {
+    "tower_incomplete": "Batterietürme unvollständig – Ladestand unbekannt",
+    "grid_requested": "Netzladung angefordert",
+    "grid_unconfirmed": "Netzladung nicht bestätigt – Ladeleistung prüfen",
+    "grid_planned": "Netzladung geplant",
+    "grid_measured": "Netzladung gemessen",
+    "reserve_requested": "Reserveladung angefordert",
+    "reserve_unconfirmed": "Reserveladung nicht bestätigt – Ladeleistung prüfen",
+    "reserve_planned": "Reserveladung geplant",
+    "reserve_measured": "Reserveladung gemessen",
+    "evidence_requested": "Der Wechselrichter hat die Einstellung bestätigt. Die Leistung wird geprüft.",
+    "evidence_unconfirmed": "Die Messwerte bestätigen keine ausreichende Ladung aus dem Netz.",
+    "evidence_planned": "Ein Ladefenster ist geplant. Der Ladebeginn ist noch nicht bestätigt.",
+    "evidence_measured": "Netzbezug und Batterieladung wurden gleichzeitig gemessen.",
+
     "plan_waiting": "Steuerung pausiert – erneute Prüfung mit frischen Messwerten",
     "plan_preview": "Ladeplan-Vorschau ab nächster Viertelstunde",
     "initializing": "Initialisiere...",
@@ -33,7 +47,7 @@
     "solar_charging": "Solarladung (ohne Entladung)"
   },
   "timeline": {
-    "charging": "Batterie wird aus dem Netz geladen",
+    "charging": "Netzladung angefordert",
     "normal": "Batterie im Normalmodus (Solar → Batterie → Netz)",
     "constant": "Batterieentladung deaktiviert"
   },
@@ -104,8 +118,8 @@
         "detail_exporting": "Es ist Solarüberschuss vorhanden, die Batterie nimmt einen Teil davon auf."
       },
       "grid_charging": {
-        "title": "Netz lädt die Batterie",
-        "detail": "Der aktuelle Netzbezug enthält aktive Batterieladung aus dem geplanten Ladefenster."
+        "title": "Batterie lädt",
+        "detail": "Die Batterie nimmt Leistung auf. Daraus allein lässt sich die Stromquelle nicht bestimmen."
       },
       "solar_and_battery_support": {
         "title": "Solar und Batterie versorgen das Haus"
@@ -202,6 +216,7 @@
       "device_not_found": "Gerät nicht gefunden"
     },
     "status": {
+    "tower_incomplete": "Batterietürme unvollständig – Ladestand unbekannt",
       "labels": {
         "optimizer": "Optimizer",
         "live_flow": "Live-Fluss",

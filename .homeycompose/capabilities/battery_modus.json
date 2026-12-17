@@ -5,6 +5,7 @@
     },
     "getable": true,
     "setable": false,
+    "icon": "/assets/battery-mode.svg",
     "uiComponent": "picker",
     "values": [
       {

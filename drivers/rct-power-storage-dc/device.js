@@ -3,6 +3,7 @@
 const { returnMode } = require('../../lib/settings-policy');
 
 const migrate = require('./migration');
+const readTowers = require('../../lib/tower-display');
 const towerSoc = require('../../lib/tower-soc');
 const modeControl = require('./mode-control');
 const { acquiredAt, recordPower } = require('../../lib/power-sample');
@@ -28,7 +29,7 @@ class MyDevice extends RCTDevice {
     // Initialize energy tracking
     this._lastUpdate = Date.now();
     this._lastBatteryPower = 0;
-    this._batteryTowerCount = 1;
+    this._batteryTowerCount = null;
     this._tower1CapacityKWh = 0;
     this._tower2CapacityKWh = 0;
 
@@ -37,28 +38,12 @@ class MyDevice extends RCTDevice {
 
     // Error handling for connection errors
     try {
-      // Query tower count and per-tower capacity for accurate system totals
-      const towerCount = await this.conn.query(Identifier.BATTERY_SYSTEM_TOWER_COUNT).catch(() => null);
+      const snapshot = await readTowers(this);
       if (this.lifecycle !== lifecycle) return;
-      // The display's single-tower fallback is not evidence for automatic control.
-      this._controlTowerCount = towerCount;
-      this._batteryTowerCount = (typeof towerCount === 'number' && towerCount >= 1) ? towerCount : 1;
-
-      const bcapacity1 = await this.conn.queryFloat32(Identifier.BATTERY_TOWER_1_CAPACITY_AH);
-      if (this.lifecycle !== lifecycle) return;
-      const bvoltage1 = await this.conn.queryFloat32(Identifier.BATTERY_TOWER_1_VOLTAGE);
-      if (this.lifecycle !== lifecycle) return;
-      this._tower1CapacityKWh = (bcapacity1 * bvoltage1) / 1000;
-
-      let totalCapacityKWh = this._tower1CapacityKWh;
-      if (this._batteryTowerCount >= 2) {
-        const bcapacity2 = await this.conn.queryFloat32(Identifier.BATTERY_TOWER_2_CAPACITY_AH).catch(() => 0);
-        if (this.lifecycle !== lifecycle) return;
-        const bvoltage2 = await this.conn.queryFloat32(Identifier.BATTERY_TOWER_2_VOLTAGE).catch(() => 0);
-        if (this.lifecycle !== lifecycle) return;
-        this._tower2CapacityKWh = (bcapacity2 * bvoltage2) / 1000;
-        totalCapacityKWh += this._tower2CapacityKWh;
-      }
+      this._controlTowerCount = snapshot.count;
+      this._batteryTowerCount = snapshot.count;
+      [this._tower1CapacityKWh, this._tower2CapacityKWh] = snapshot.capacities;
+      const totalCapacityKWh = snapshot.total;
 
       const roundedCapacity = (Math.round(totalCapacityKWh * 10) / 10).toFixed(1);
 
@@ -185,22 +170,21 @@ class MyDevice extends RCTDevice {
       const state = {};
       this.homey.flow.getDeviceTriggerCard('measure_power_changed').trigger(this, tokens, state);
 
-      // Battery SOC - weighted system SoC across all towers
-      let systemSocPercent;
-      if (this._batteryTowerCount >= 2 && (this._tower1CapacityKWh + this._tower2CapacityKWh) > 0) {
-        const { value: soc1 } = await towerSoc(this, Identifier.BATTERY_TOWER_1_SOC);
-        if (this.powerPoll !== poll) return;
-        const { value: soc2 } = await towerSoc(this, Identifier.BATTERY_TOWER_2_SOC).catch(() => ({ value: soc1 }));
-        if (this.powerPoll !== poll) return;
-        const totalCap = this._tower1CapacityKWh + this._tower2CapacityKWh;
-        const weightedSoc = (soc1 * this._tower1CapacityKWh + soc2 * this._tower2CapacityKWh) / totalCap;
-        systemSocPercent = Math.round(weightedSoc * 100);
-      } else {
-        const { value: soc } = await towerSoc(this, Identifier.BATTERY_TOWER_1_SOC);
-        if (this.powerPoll !== poll) return;
-        systemSocPercent = Math.round(soc * 100);
+      let snapshot;
+      try {
+        snapshot = await readTowers(this);
+      } catch (error) {
+        if (this.powerPoll !== poll || this.deleted) return;
+        this.log('Incomplete tower data', error);
+        await this.setUnavailable(this.homey.__('status.tower_incomplete'));
+        if (this.powerPoll === poll) await this.setCapabilityValue('measure_battery', null);
+        return;
       }
-      this.setCapMeasureBattery(systemSocPercent);
+      if (this.powerPoll !== poll || this.deleted) return;
+      this._batteryTowerCount = snapshot.count;
+      [this._tower1CapacityKWh, this._tower2CapacityKWh] = snapshot.capacities;
+      await this.setCapMeasureBattery(snapshot.percent);
+      if (this.powerPoll !== poll) return;
 
       // Grid power (keep custom capability)
       const tgridpower = await this.conn.queryFloat32(Identifier.TOTAL_GRID_POWER_W);

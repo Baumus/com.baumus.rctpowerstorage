@@ -7,6 +7,20 @@
     "home_not_found": "Tibber home not found"
   },
   "status": {
+    "tower_incomplete": "Incomplete battery tower data – charge level unknown",
+    "grid_requested": "Grid charge requested",
+    "grid_unconfirmed": "Grid charge unconfirmed – check charging power",
+    "grid_planned": "Grid charge planned",
+    "grid_measured": "Grid charge detected",
+    "reserve_requested": "Reserve charge requested",
+    "reserve_unconfirmed": "Reserve charge unconfirmed – check charging power",
+    "reserve_planned": "Reserve charge planned",
+    "reserve_measured": "Reserve charge detected",
+    "evidence_requested": "The inverter confirmed the settings. Checking power delivery.",
+    "evidence_unconfirmed": "Measurements do not confirm sufficient grid charging.",
+    "evidence_planned": "This is a planned window, not a confirmed charge.",
+    "evidence_measured": "Grid import and battery charging were measured at the same time.",
+
     "plan_waiting": "Control paused – rechecking with fresh measurements",
     "plan_preview": "Charge forecast from next quarter hour",
     "initializing": "Initializing...",
@@ -34,7 +48,7 @@
     "solar_charging": "Solar charging (no discharge)"
   },
   "timeline": {
-    "charging": "Battery charging from grid",
+    "charging": "Grid charge requested",
     "normal": "Battery normal mode (solar → battery → grid)",
     "constant": "Battery discharge disabled"
   },
@@ -107,8 +121,8 @@
         "detail_exporting": "There is solar surplus available and the battery is absorbing part of it."
       },
       "grid_charging": {
-        "title": "Grid is charging the battery",
-        "detail": "Current grid import includes active battery charging from the planned charging window."
+        "title": "Battery charging",
+        "detail": "Battery power indicates charging. This alone does not confirm the source."
       },
       "solar_and_battery_support": {
         "title": "Solar and battery are supplying the house"
@@ -205,6 +219,7 @@
       "device_not_found": "Device not found"
     },
     "status": {
+    "tower_incomplete": "Incomplete battery tower data – charge level unknown",
       "labels": {
         "optimizer": "Optimizer",
         "live_flow": "Live Flow",
@@ -304,7 +319,7 @@
     },
     "timeline": {
       "describe_charge_solar": "☀ Battery charging from solar",
-      "describe_charge_grid": "⚡ Battery charging from grid",
+      "describe_charge_grid": "⚡ Scheduled grid charge",
       "battery_support": "🔋 Battery supplies the house",
       "battery_support_with_demand": "🔋 Battery supplies the house ({demand} kWh)",
       "no_plan": "There is no optimization plan for charging or battery usage yet.",

@@ -15,5 +15,6 @@
   },
   "getable": true,
   "setable": false,
+  "icon": "/assets/next-charge-start.svg",
   "uiComponent": "sensor"
 }
