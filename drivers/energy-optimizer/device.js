@@ -695,15 +695,38 @@ class EnergyOptimizerDevice extends RCTDevice {
     return p.plan;
   }
 
-  async recoverPreview(epoch, slot) {
+  async recoverReservedSlot(epoch, slot) {
     const current = () => epoch === this.controlEpoch && !this.controlStopped && !this.deleted
       && !this.currentStrategy && !this.controlledId && !this.delivery?.running
       && !this.ownerRelease && !this.releasePending && !this.pendingSettings
       && this.lastOptimizationSlot === slot && slotStart(Date.now()) === slot
       && this.getCapabilityValue('onoff') && tibberPrices.coverage(this)?.complete && !this.priceSession.degraded;
-    if (!current() || this.displayStrategy()) return;
+    if (!current()) return;
     const inputs = await this.decisionInputs();
     if (!current() || !inputs?.current()) return;
+
+    // A reserved decision is not necessarily a grid attempt. Never dispatch
+    // the preview or replay the economic decision. Rebuild a fresh plan only
+    // for the existing reserve-only path, including its durable grid lock.
+    const eligible = () => !this.delivery && !this.reservingGrid && !this.pvKickstart
+      && inputs.battery && inputs.battery === this.getDeviceById('rct-power-storage-dc', this.getSetting('battery_device_id'))
+      && !(this.getStoreValue('grid_attempt_until') > Date.now())
+      && inputs.soc > reserve.CUTOFF && inputs.soc <= policy.floor(this) - 1
+      && Number.isFinite(inputs.capacity) && inputs.capacity > 0;
+    if (eligible()) {
+      await this.calculateOptimalStrategy({ force: true, measuredSoc: inputs.soc, measuredCapacity: inputs.capacity });
+      if (epoch !== this.controlEpoch || this.controlStopped || this.deleted) return;
+      if (!this.currentStrategy || this.currentStrategy.invalid) return;
+      if (!inputs.current() || !eligible() || this.pendingSettings || this.releasePending || this.ownerRelease
+        || this.controlledId || this.lastOptimizationSlot !== slot || slotStart(Date.now()) !== slot
+        || !this.getCapabilityValue('onoff') || !tibberPrices.coverage(this)?.complete || this.priceSession.degraded) {
+        this.currentStrategy = null;
+        return;
+      }
+      await this.executeOptimizationStrategy(slot, { ...inputs, reserveOnly: true });
+      return;
+    }
+    if (this.displayStrategy()) return;
     const plan = await strategyCalculationService.calculateOptimalStrategy(this, {
       force: true, measuredSoc: inputs.soc, measuredCapacity: inputs.capacity, previewAfter: slot,
     });
@@ -850,7 +873,7 @@ class EnergyOptimizerDevice extends RCTDevice {
         }
       } else if (this.lastOptimizationSlot === slot && (!wasControlled || this.controlledId)) {
         if (!this.currentStrategy && !this.controlledId && !this.delivery?.running && prices?.complete) {
-          await this.recoverPreview(epoch, slot);
+          await this.recoverReservedSlot(epoch, slot);
         } else {
           await this.reconcileSlot(epoch, slot);
         }
