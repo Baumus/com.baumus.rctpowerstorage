@@ -23,7 +23,12 @@ class MyDriver extends RCTDriver {
     // Register the battery-level-greater-than condition card
     this.homey.flow.getConditionCard('battery-level-greater-than')
       .registerRunListener((args, state) => {
-        return args.device.getCapabilityValue('measure_battery') > args.SOC;
+        const level = args.device.getCapabilityValue('measure_battery');
+        // A false result can authorize the inverted branch of an Advanced Flow.
+        if (!args.device.getAvailable() || !Number.isFinite(level) || level < 0 || level > 100) {
+          throw new Error(this.homey.__('status.soc_unavailable'));
+        }
+        return level > args.SOC;
       });
 
     // Register the inverter-power-greater-than condition card

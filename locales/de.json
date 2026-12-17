@@ -7,6 +7,7 @@
     "home_not_found": "Tibber-Zuhause nicht gefunden"
   },
   "status": {
+    "soc_unavailable": "Ladestand nicht verfügbar. Bitte auf gültige Batteriedaten warten.",
     "tower_incomplete": "Batterietürme unvollständig – Ladestand unbekannt",
     "grid_requested": "Netzladung angefordert",
     "grid_unconfirmed": "Netzladung nicht bestätigt – Ladeleistung prüfen",

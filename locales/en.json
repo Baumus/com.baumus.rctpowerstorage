@@ -7,6 +7,7 @@
     "home_not_found": "Tibber home not found"
   },
   "status": {
+    "soc_unavailable": "Charge level unavailable. Wait for valid battery readings.",
     "tower_incomplete": "Incomplete battery tower data – charge level unknown",
     "grid_requested": "Grid charge requested",
     "grid_unconfirmed": "Grid charge unconfirmed – check charging power",

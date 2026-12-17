@@ -1,4 +1,8 @@
 {
+  "4.7.6": {
+    "en": "The battery level Flow condition now reports unavailable data as an error instead of treating it as a low charge level. Valid zero readings still work.",
+    "de": "Die Flow-Bedingung für den Ladestand meldet fehlende Daten als Fehler statt als niedrigen Ladestand. Gültige 0 % bleiben auswertbar."
+  },
   "4.7.5": {
     "en": "Separate grid charge requests from measured delivery, flag unconfirmed charging, identify reserve charging and improve plan details and icons. Check battery tower readings before control.",
     "de": "Ladeanforderung und Messung getrennt, Warnung bei unbestätigter Netzladung, Reserveladung gekennzeichnet, Plandetails und Symbole überarbeitet. Prüfung der Batterietürme vor der Steuerung."
