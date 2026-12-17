@@ -1,5 +1,6 @@
 'use strict';
 
+const planSavings = require('./plan-savings');
 const policy = require('../../../lib/settings-policy');
 
 const { optimizeStrategyWithLp } = require('../plan-worker');
@@ -322,7 +323,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
   // LP-only optimization
   let planningFailure;
   const solveStarted = Date.now();
-  const lpResult = await optimizeStrategyWithLp(
+  const rawPlan = await optimizeStrategyWithLp(
     indexedData,
     {
       batteryCapacity,
@@ -357,6 +358,7 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
     },
   );
   if (host.pendingPlan !== request || epoch !== host.controlEpoch || host.deleted) return;
+  const lpResult = rawPlan && planSavings(rawPlan, batteryCostInfo?.avgPrice, BATTERY_EFFICIENCY_LOSS);
   host.log(`Planner result: ${JSON.stringify(planningFailure || { elapsedMs: Date.now() - solveStarted, grid: lpResult?.plannedCharging?.gridEnergyKWh, savings: lpResult?.savings })}`);
   if (!lpResult) host._lastStrategyInputHash = null;
 
@@ -414,7 +416,6 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
       });
 
       await host.setCapabilityValueIfChanged('next_charge_start', formattedTime);
-      await host.setCapabilityValueIfChanged('estimated_savings', Math.round(savings * 100) / 100, { tolerance: 0.01 });
 
       host.log('\n=== LP STRATEGY SUMMARY ===');
       host.log(`Charge intervals: ${chargeIntervals.length}`);
@@ -425,8 +426,8 @@ async function calculateOptimalStrategy(host, { force = false, measuredSoc, meas
       host.log('======================\n');
     } else {
       await host.setCapabilityValueIfChanged('next_charge_start', host.homey.__('status.no_cheap_slots'));
-      await host.setCapabilityValueIfChanged('estimated_savings', 0);
     }
+    await host.setCapabilityValueIfChanged('estimated_savings', Math.round(savings * 100) / 100);
 
     host.log('LP optimization completed successfully, skipping heuristic optimizer.');
     return;
