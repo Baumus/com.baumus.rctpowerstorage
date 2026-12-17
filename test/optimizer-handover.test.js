@@ -157,13 +157,14 @@ test.each(['failed', 'cancelled', 'unknown'])('release after %s at first step', 
   expect(conn.write).not.toHaveBeenCalled();
   battery.conn = conn;
   if (outcome === 'unknown') {
-    await expect(release()).rejects.toThrow(/not confirmed/);
-    expect(conn.write).not.toHaveBeenCalled();
+    expect(battery.getStoreValue('optimizer_override').uncertain).toBe(true);
   } else {
     expect(battery.getStoreValue('optimizer_override')).toEqual(record);
-    await release();
-    expect(conn.write.mock.calls).toEqual(normal);
   }
+  conn.query.mockClear();
+  await release();
+  expect(conn.query.mock.calls).toEqual([[strategy], [power], [grid], [strategy], [power], [grid]]);
+  expect(conn.write.mock.calls).toEqual(normal);
 });
 
 function plan() {
@@ -185,6 +186,23 @@ describe('Energy Optimizer tile', function() {
 
   afterEach(function() {
     return jest.useRealTimers();
+  });
+
+  test('7% with an uncertain legacy External override restores native defaults', async function() {
+    const { boot, battery, conn, values, store } = fixture();
+    for (const [register, value] of charge) values.set(register, value);
+    await battery.setStoreValue('optimizer_override', { owner: 'legacy', uncertain: true });
+    store.set('optimizer_enabled', true);
+    store.set('controlled_battery', 'battery');
+    conn.queryFloat32.mockResolvedValue(0.07);
+    await boot();
+    expect(conn.write.mock.calls).toEqual(normal);
+    expect(battery.getStoreValue('optimizer_override')).toBeUndefined();
+    expect(battery.getStoreValue('optimizer_mode_journal').at(-1)).toMatchObject({
+      before: ['External', -500, 1],
+      target: ['Schedule', 120, 0],
+      result: 'verified',
+    });
   });
 
   async function verifyInterval(seconds) {
@@ -373,7 +391,7 @@ describe('Energy Optimizer tile', function() {
     delete host.fetchPricesFromTibber;
     delete host.decisionInputs;
     conn._enqueueRequest = (job) => job();
-    conn._queryNow = (id) => (id.type === 'float32' ? conn.queryFloat32(id) : conn.query(id));
+    conn._queryNow = (id) => (id !== power && id.type === 'float32' ? conn.queryFloat32(id) : conn.query(id));
     const start = Date.now();
     const today = Array.from({ length: 192 }, (_, i) => ({
       startsAt: new Date(start + i * 900000).toISOString(),
@@ -386,7 +404,7 @@ describe('Energy Optimizer tile', function() {
       ok: true, json: async () => ({ data: { viewer: { homes: [home] } } }),
     }));
     const original = conn.query.getMockImplementation();
-    conn.query.mockImplementation(async (id) => (id === Identifier.BATTERY_SYSTEM_TOWER_COUNT ? 1 : original(id)));
+    conn.query.mockImplementation(async (id) => (id === Identifier.BATTERY_STATUS ? 0 : id === Identifier.BATTERY_SYSTEM_TOWER_COUNT ? 1 : original(id)));
     conn.queryFloat32.mockImplementation(async (id) => {
       if (id === Identifier.BATTERY_TOWER_1_CAPACITY_AH) return 50;
       if (id === Identifier.BATTERY_TOWER_1_VOLTAGE) return 200;
@@ -573,7 +591,7 @@ describe('Energy Optimizer tile', function() {
     jest.setSystemTime(new Date('2025-01-15T18:17:00Z'));
     await host.updateDeviceData();
     expect(replan).toHaveBeenCalledTimes(2);
-    expect(conn.write.mock.calls).toEqual([...charge, ...charge]);
+    expect(conn.write).not.toHaveBeenCalled(); // already at the requested register values
     expect(host.collectCurrentData).not.toHaveBeenCalled();
   });
 
@@ -587,7 +605,7 @@ describe('Energy Optimizer tile', function() {
         await host.updateDeviceData();
       }
       expect(replan).toHaveBeenCalledTimes(2);
-      expect(conn.write.mock.calls).toEqual([...charge, ...charge]);
+      expect(conn.write).not.toHaveBeenCalled(); // already at the requested register values
     }
   });
 
@@ -665,7 +683,7 @@ describe('Energy Optimizer tile', function() {
     await host.updateDeviceData();
     expect(replan).toHaveBeenCalledTimes(1);
     expect(host.collectCurrentData).toHaveBeenCalledTimes(1);
-    expect(conn.write.mock.calls).toEqual(charge);
+    expect(conn.write).not.toHaveBeenCalled(); // already at the requested register values
   });
 
   test('UTC slot: repeated start calls and polls cannot duplicate ON', async function() {
@@ -927,8 +945,8 @@ describe('Energy Optimizer tile', function() {
     expect(conn.write.mock.calls).toEqual([...full, ...normal]);
     expect(host.delivery).toBeNull();
     if (reason === 'failed') {
-      expect(host.releasePending).toBe(true);
-      expect(host.unsetStoreValue).toHaveBeenCalledTimes(1);
+      expect(host.releasePending).toBe(false);
+      expect(host.unsetStoreValue).toHaveBeenCalledTimes(2);
     }
   }
 
@@ -982,8 +1000,8 @@ describe('Energy Optimizer tile', function() {
     expect(battery.getStoreValue('optimizer_override').uncertain).toBe(true);
     battery.conn = conn;
     await jest.advanceTimersByTimeAsync(60000);
-    expect(conn.write.mock.calls).toEqual(full);
-    expect(host.releasePending).toBe(true);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    expect(host.releasePending).toBe(false);
     expect(battery.setWarning).toHaveBeenCalled();
   });
 
@@ -1069,7 +1087,7 @@ describe('Energy Optimizer tile', function() {
     await jest.advanceTimersByTimeAsync(30000);
     expect(report().measuredDischargeKWh).toBeCloseTo(0.075, 10);
     expect(replan).toHaveBeenCalledTimes(1);
-    expect(conn.write.mock.calls).toEqual(normal);
+    expect(conn.write).not.toHaveBeenCalled(); // already at the requested register values
   }
 
   test('unplanned discharge', async function() {
@@ -1151,15 +1169,20 @@ describe('Energy Optimizer tile', function() {
   });
 
   test('readback mismatch on release never causes blind compensating writes', async function() {
-    const { conn, host } = await metered();
-    conn.query.mockResolvedValueOnce('Schedule');
+    const { battery, conn, host } = await metered();
+    conn.query.mockResolvedValueOnce('External').mockResolvedValueOnce(-6000)
+      .mockResolvedValueOnce(1).mockResolvedValueOnce('External');
     await jest.advanceTimersByTimeAsync(60000);
     expect(host.releasePending).toBe(true);
-    expect(conn.write.mock.calls).toEqual(full);
+    battery.conn = conn; // simulate reconnect after reportModeFailure
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(host.releasePending).toBe(false);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
   });
 
   test('failed dispatch is not delivery and is not retried', async function() {
-    const { boot, conn } = fixture();
+    const { battery, boot, conn } = fixture();
     optimizeStrategyWithLp.mockReturnValue({
       ...plan(),
       chargeIntervals: [{ startsAt: new Date().toISOString(), plannedGridEnergyKWh: 0.1 }],
@@ -1232,7 +1255,7 @@ describe('Energy Optimizer tile', function() {
     expect(host.lastBatteryMode).toBe('NORMAL');
   });
 
-  test('unknown SoC cannot start an override or reset a manual Flow', async function() {
+  test('unknown SoC cannot start an override and ON restores defaults after a manual Flow', async function() {
     const { boot, conn, battery } = fixture();
     const { toggle, host } = await boot();
     conn.queryFloat32.mockResolvedValueOnce(null);
@@ -1246,7 +1269,7 @@ describe('Energy Optimizer tile', function() {
     await battery.disableBatteryDischarge();
     conn.queryFloat32.mockResolvedValueOnce(Infinity);
     await host.executeOptimizationStrategy();
-    expect(conn.write.mock.calls).toEqual([...charge, ...hold]);
+    expect(conn.write.mock.calls).toEqual([...charge, ...hold, ...normal]);
   });
 
   test('late sample cannot authorize charging', async function() {
@@ -1412,7 +1435,7 @@ describe('Energy Optimizer tile', function() {
     await jest.advanceTimersByTimeAsync(30000);
     await tick;
     expect(optimizeStrategyWithLp).toHaveBeenCalledTimes(2);
-    expect(sent).toEqual([[strategy.id, SOCStrategy.INTERNAL], [strategy.id, SOCStrategy.EXTERNAL], [power.id, -500], [grid.id, 1]]);
+    expect(sent).toEqual([[strategy.id, SOCStrategy.INTERNAL], [strategy.id, SOCStrategy.SCHEDULE], [power.id, 120], [grid.id, 0], [strategy.id, SOCStrategy.EXTERNAL], [power.id, -500], [grid.id, 1]]);
   });
 
   async function checkCancelled(delay) {
@@ -1442,44 +1465,43 @@ describe('Energy Optimizer tile', function() {
     expect(battery.setWarning).toHaveBeenCalled();
   });
 
-  test('expiry during verification leaves delivery unknown without automatic reset', async function() {
+  test('expiry during verification reconciles defaults without replaying charge', async function() {
     const { sent, host, battery } = await transport('unknown');
-    expect(sent).toEqual([[strategy.id, SOCStrategy.EXTERNAL]]);
-    expect(host.lastBatteryMode).toBeNull();
-    expect(battery.getStoreValue('optimizer_override')).toMatchObject({ uncertain: true });
+    expect(sent).toEqual([[strategy.id, SOCStrategy.EXTERNAL], [strategy.id, SOCStrategy.SCHEDULE], [power.id, 120], [grid.id, 0]]);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+    expect(battery.getStoreValue('optimizer_override')).toBeUndefined();
     expect(battery.setWarning).toHaveBeenCalled();
-    expect(battery.setCapSOCStrategy).not.toHaveBeenCalled();
+    expect(battery.setCapSOCStrategy).toHaveBeenLastCalledWith('Schedule');
   });
 
-  test('unknown delivery blocks later plans until fresh reads confirm defaults', async function() {
+  test('uncertain delivery is reconciled from fresh reads, not a blind retry', async function() {
     const { battery, conn, values } = fixture();
     const control = { owner: 'optimizer', override: true, current: () => true };
     conn.write.mockImplementationOnce(async (reg, value) => {
       values.set(reg, value);
       throw new Error('lost acknowledgement');
     });
-    await expect(battery.enableGridCharging(control)).rejects.toThrow('unknown');
+    await expect(battery.enableGridCharging(control)).rejects.toThrow();
     battery.conn = conn;
+    expect(conn.write).toHaveBeenCalledTimes(1);
     expect(battery.getStoreValue('optimizer_override')).toMatchObject({ uncertain: true });
     conn.write.mockClear();
-    battery.setWarning.mockClear();
-    normal.forEach(([reg, value]) => conn.cache.entries.set(reg.id, value));
-    await expect(battery.enableGridCharging(control)).rejects.toThrow('not confirmed');
-    expect(conn.cache.entries.size).toBe(0);
-    expect(conn.write).not.toHaveBeenCalled();
-    expect(battery.setWarning).toHaveBeenCalled();
-
-    values.set(strategy, SOCStrategy.SCHEDULE);
     conn.query.mockRejectedValueOnce(new Error('offline'));
-    await expect(battery.enableDefaultOperatingMode({ ...control, override: false })).rejects.toThrow('offline');
+    await expect(battery.enableDefaultOperatingMode({ ...control, override: false })).rejects.toThrow();
     expect(conn.write).not.toHaveBeenCalled();
-    expect(battery.getStoreValue('optimizer_override')).toMatchObject({ uncertain: true });
-
+    battery.conn = conn;
     await expect(battery.enableGridCharging(control)).resolves.toBe(true);
     expect(conn.write.mock.calls).toEqual(charge);
-    expect(battery.getStoreValue('optimizer_override')).toHaveProperty('expected');
-    expect(battery.unsetWarning).toHaveBeenCalled();
+    conn.write.mockClear();
+    await expect(battery.enableGridCharging(control)).resolves.toBe(true);
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(battery.getStoreValue('optimizer_mode_journal')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ result: 'unknown' }),
+      expect.objectContaining({ result: 'verified' }),
+      expect.objectContaining({ result: 'matched' }),
+    ]));
   });
+
 
   test('closed pooled connection is replaced before the next request', async function() {
     const { battery } = fixture();
@@ -1517,16 +1539,17 @@ describe('Energy Optimizer tile', function() {
   });
 
   test('failed target handback stays pending until verified', async function() {
-    const { boot, conn } = fixture();
+    const { battery, boot, conn } = fixture();
     const { toggle, host, caps } = await boot();
     await toggle(true);
     conn.queryFloat32.mockResolvedValue(0.85);
     conn.query.mockRejectedValueOnce(new Error('read failed'));
     await expect(host.executeOptimizationStrategy()).resolves.toBe(false);
     expect(host.releasePending).toBe(true);
+    battery.conn = conn; // simulate reconnect after reportModeFailure
     expect(caps.optimizer_status).toBe('status.release_pending');
     expect(host.lastBatteryMode).not.toBe('NORMAL');
-    jest.advanceTimersByTime(90000);
+    await jest.advanceTimersByTimeAsync(90000);
     await host.updateDeviceData();
     expect(host.releasePending).toBe(false);
     expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
@@ -1542,14 +1565,15 @@ describe('Energy Optimizer tile', function() {
     expect(store.get('optimizer_enabled')).toBe(true);
     await battery.disableBatteryDischarge();
     await host.updateDeviceData();
-    expect(conn.write.mock.calls).toEqual([...charge, ...hold]);
-    jest.advanceTimersByTime(900000);
-    host.priceCache.push({ startsAt: new Date().toISOString(), total: 0.1 });
-    await host.updateDeviceData();
     expect(conn.write.mock.calls).toEqual([...charge, ...hold, ...charge]);
     values.set(power, -222);
-    await host.executeOptimizationStrategy();
+    await host.updateDeviceData();
     expect(values.get(power)).toBe(-500);
+    conn.query.mockClear();
+    const before = conn.write.mock.calls.length;
+    await host.updateDeviceData();
+    for (const register of [strategy, power, grid]) expect(conn.query).toHaveBeenCalledWith(register);
+    expect(conn.write).toHaveBeenCalledTimes(before);
     expect(caps.onoff).toBe(true);
     conn.write.mockClear();
     await toggle(false);
@@ -1568,14 +1592,15 @@ describe('Energy Optimizer tile', function() {
     expect(values.get(power)).toBe(0);
   });
 
-  test('manual identical Flow revokes ownership; no override means no reset', async function() {
+  test('identical Flow does not cancel the OFF handback', async function() {
     const { boot, conn, battery } = fixture();
     const { toggle } = await boot();
     await toggle(true);
     await battery.enableGridCharging();
     await toggle(false);
-    expect(conn.write.mock.calls).toEqual([...charge, ...charge]);
+    expect(conn.write.mock.calls).toEqual([...charge, ...charge, ...normal]);
   });
+
 
   test('deletion releases CONSTANT once; persisted ON recovers with missing plan', async function() {
     const { boot, conn } = fixture();
@@ -1655,6 +1680,7 @@ describe('Energy Optimizer tile', function() {
     let entered;
     const pending = new Promise((resolve) => {
       entered = resolve;
+      values.set(power, -250);
     });
     conn.write.mockImplementationOnce((reg, value) => new Promise((resolve) => {
       resume = () => resolve(values.set(reg, value));
@@ -1724,10 +1750,10 @@ describe('Energy Optimizer tile', function() {
     conn.writeMode = original;
     battery.conn = conn;
     await host.updateDeviceData();
-    expect(host.releasePending).toBe(true);
-    expect(conn.write).not.toHaveBeenCalled();
+    expect(host.releasePending).toBe(false);
+    expect(conn.write.mock.calls).toEqual(normal);
     expect(host.setAvailable).not.toHaveBeenCalled();
-    normal.forEach(([reg, value]) => values.set(reg, value));
+    conn.write.mockClear();
     await host.updateDeviceData();
     expect(conn.write).not.toHaveBeenCalled();
     expect(host.setAvailable).not.toHaveBeenCalled();
@@ -1792,50 +1818,44 @@ describe('Energy Optimizer tile', function() {
     return checkRapidToggle(true);
   });
 
-  test('disconnect on OFF stays visible; reconnect, repeat and restart cannot overwrite manual control', async function() {
-    const {
-      boot, conn, values, battery,
-    } = fixture();
-    const { host, toggle, caps } = await boot();
+  test('pending OFF survives restart, then leaves manual changes alone', async function() {
+    const { boot, conn, values, battery, store } = fixture();
+    const { toggle, caps } = await boot();
     await toggle(true);
     conn.query.mockRejectedValueOnce(new Error('offline'));
     await toggle(false);
     expect(caps.optimizer_status).toBe('status.release_pending');
-    expect(battery.setWarning).toHaveBeenCalled();
-    expect(host.setWarning).toHaveBeenCalled();
-    await toggle(false);
+    expect(store.get('controlled_battery')).toBe('battery');
     values.set(power, -333);
+    battery.conn = conn;
     const restarted = await boot();
-    await restarted.host.updateDeviceData();
-    expect(conn.write.mock.calls).toEqual(charge);
-    expect(values.get(power)).toBe(-333);
-    await battery.enableDefaultOperatingMode();
-    await restarted.host.updateDeviceData();
     expect(restarted.caps.optimizer_status).toBe('status.stopped');
     expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
+    values.set(power, -222);
+    await restarted.host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
+    expect(values.get(power)).toBe(-222);
   });
 
-  test('external mismatch or partial handover never authorizes a blind retry', async function() {
-    const {
-      boot, conn, values, battery,
-    } = fixture();
+
+  test('partial handback waits for fresh readback before another decision', async function() {
+    const { boot, conn, values, battery } = fixture();
     const { toggle, host } = await boot();
     await toggle(true);
     values.set(grid, false);
+    conn.write.mockImplementationOnce(async (reg, value) => values.set(reg, value))
+      .mockRejectedValueOnce(new Error('timeout'));
     await toggle(false);
-    expect(conn.write.mock.calls).toEqual(charge);
-    await toggle(true);
-    expect(conn.write.mock.calls).toEqual(charge);
-    normal.forEach(([reg, value]) => values.set(reg, value));
-    await host.updateDeviceData();
-    conn.write.mockRejectedValueOnce(new Error('timeout'));
-    await toggle(false);
-    battery.conn = conn;
-    await host.updateDeviceData();
-    await host.stopOptimizer();
-    expect(conn.write.mock.calls).toEqual([...charge, ...charge, normal[0]]);
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal.slice(0, 2)]);
     expect(host.releasePending).toBe(true);
+    battery.conn = conn;
+    conn.query.mockClear();
+    await host.updateDeviceData();
+    expect(conn.query).toHaveBeenCalledTimes(6);
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal.slice(0, 2), ...normal]);
+    expect(host.releasePending).toBe(false);
   });
+
 
   test('OFF to ON does not reuse cached prices when the refresh fails', async function() {
     const { boot, conn } = fixture();
@@ -1868,17 +1888,37 @@ describe('Energy Optimizer tile', function() {
     expect(conn.write.mock.calls).toEqual([...charge, ...normal, ...charge]);
   });
 
-  test('management disabled prevents release; later enabling while OFF does not retry', async function() {
+  test('management disabled blocks OFF writes; enabling resumes the pending handback', async function() {
     const { boot, conn, settings } = fixture();
     const { toggle, host } = await boot();
     await toggle(true);
     settings.enable_inverter_management = false;
     await toggle(false);
-    settings.enable_inverter_management = true;
-    await host.updateDeviceData();
     expect(conn.write.mock.calls).toEqual(charge);
     expect(host.releasePending).toBe(true);
+    settings.enable_inverter_management = true;
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual([...charge, ...normal]);
+    expect(host.releasePending).toBe(false);
   });
+
+  test('100 alternating toggles leave OFF with a bounded journal and no pending write', async function() {
+    const { boot, conn, battery, store, values } = fixture();
+    const { toggle, host } = await boot();
+    for (let i = 0; i < 100; i += 1) {
+      // Model manual drift before each OFF, even when the slot attempt is spent.
+      if (i % 2) values.set(power, -222);
+      await toggle(i % 2 === 0);
+    }
+    expect(store.get('optimizer_enabled')).toBe(false);
+    expect(store.has('controlled_battery')).toBe(false);
+    expect(host.releasePending).toBe(false);
+    expect(battery.getStoreValue('optimizer_mode_journal').length).toBeLessThanOrEqual(32);
+    conn.write.mockClear();
+    await host.updateDeviceData();
+    expect(conn.write).not.toHaveBeenCalled();
+  });
+
 
   test('fresh read of configured defaults avoids redundant release', async function() {
     const { boot, conn, values } = fixture();
@@ -1900,8 +1940,8 @@ describe('Energy Optimizer tile', function() {
     }));
     const { toggle } = await boot();
     await toggle(true);
-    expect(conn.write.mock.calls).toEqual(normal);
+    expect(conn.write).not.toHaveBeenCalled();
     await toggle(false);
-    expect(conn.write.mock.calls).toEqual(normal);
+    expect(conn.write).not.toHaveBeenCalled();
   });
 });

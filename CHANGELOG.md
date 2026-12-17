@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.6.0]
+
+- Automatically reconcile the inverter's three battery-mode registers while the optimizer is enabled. Matching settings are left untouched.
+- Verify the OFF handback to configured defaults and resume an unfinished handback after restart. Once confirmed, subsequent manual or Flow changes are left alone.
+- Recheck uncertain results from fresh reads, with bounded backoff and a persistent diagnostic journal.
+
 ## [3.0.0] - 2025-11-25
 
 ### ⚠️ BREAKING CHANGES

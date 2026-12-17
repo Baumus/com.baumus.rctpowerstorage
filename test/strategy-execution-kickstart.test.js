@@ -51,6 +51,7 @@ describe('strategy-execution PV kickstart', function() {
         i18n: { getLanguage: () => 'de' },
         __: (key) => key,
       },
+      clearRecheck: Optimizer.prototype.clearRecheck, scheduleRecheck: Optimizer.prototype.scheduleRecheck,
       executeOptimizationStrategy: Optimizer.prototype.executeOptimizationStrategy,
       decisionInputs: jest.fn(async () => ({
         battery: batteryDevice, solar: solarW, grid: 0, current: () => true,
@@ -128,7 +129,7 @@ describe('strategy-execution PV kickstart', function() {
     });
     host.lastDataSlot = Date.now();
     host.clearOverride = jest.fn();
-    ['decideSlot', 'decisionInputs', 'invalidPlan', 'releaseOverride', 'checkReserve', 'updateDeviceData'].forEach((method) => {
+    ['decideSlot', 'decisionInputs', 'invalidPlan', 'releaseOverride', 'clearRecheck', 'scheduleRecheck', 'reconcileSlot', 'updateDeviceData'].forEach((method) => {
       host[method] = jest.fn(Optimizer.prototype[method]);
     });
     const solar = host.getDeviceById('solar-panel');
