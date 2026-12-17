@@ -1,4 +1,8 @@
 {
+  "4.7.2": {
+    "en": "Estimated savings now account for changes in stored energy, even when no further charging is planned.",
+    "de": "Die geschätzte Einsparung berücksichtigt jetzt Änderungen des Speicherbestands, auch ohne weitere geplante Ladung."
+  },
   "4.7.1": {
     "en": "Migrates existing RCT devices from 2.1.9. Check old Flows: replace Battery Power (Legacy) with Battery Power. The old inverter tag and inverter, grid and household load cards now use battery power.",
     "de": "Übernimmt RCT-Geräte aus 2.1.9. Prüfe alte Flows: Ersetze Batterieleistung (Legacy) durch Batterieleistung. Der alte Inverter-Tag und die Karten für Wechselrichter, Netz und Hausverbrauch nutzen jetzt Batterieleistung."
