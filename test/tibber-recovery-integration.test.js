@@ -54,6 +54,30 @@ describe('Tibber recovery through optimizer ticks', function() {
     jest.useRealTimers();
   });
 
+  test('resume price bootstrap after a pending inverter handback at startup', async function() {
+    const host = fixture();
+    host.cancelControl();
+    host.controlledId = 'mock';
+    host.getStoreValue = (key) => (key === 'grid_attempt_until' ? Date.now() + 60000 : null);
+    host.releaseOverride.mockImplementation(() => {
+      host.releasePending = true;
+    });
+    host._fetchWithRetry.mockResolvedValue(response(entries(Date.now(), 133)));
+    await host.startOptimizer();
+    await host.updateDeviceData();
+    expect(host._fetchWithRetry).not.toHaveBeenCalled();
+    host.releaseOverride.mockImplementation(() => {
+      host.releasePending = false;
+      host.controlledId = null;
+    });
+    await host.updateDeviceData();
+    expect(host._fetchWithRetry).toHaveBeenCalledTimes(1);
+    expect(coverage(host).complete).toBe(true);
+    expect(host.executeOptimizationStrategy).not.toHaveBeenCalled();
+    await host.updateDeviceData();
+    expect(host.decisionInputs).toHaveBeenCalled();
+  });
+
   test('fresh telemetry restores only a future preview in a reserved quarter', async function() {
     const host = fixture();
     const preview = { previewOnly: true, chargeIntervals: [] };
