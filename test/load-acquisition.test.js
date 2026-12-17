@@ -177,3 +177,30 @@ test('only configured sources are required', async function optional() {
   await collectCurrentData(host);
   expect(Object.values(host.houseLoadHistory)).toEqual([[500]]);
 });
+
+test('incomplete dual tower data clears stale SoC without a false reading, then recovers', async function() {
+  const { battery, poll } = await fixture();
+  expect(battery.getCapabilityValue('measure_battery')).toBe(50);
+  battery.homey.__ = (key) => key;
+  battery.setAvailable.mockClear();
+  battery.triggerSOCHasChanged.mockClear();
+  const read = battery.conn.queryFloat32;
+  let missing = true;
+  battery.conn.query = async (reg) => (reg === Identifier.BATTERY_SYSTEM_TOWER_COUNT ? 2 : 0);
+  battery.conn.queryFloat32 = async (reg) => {
+    if (reg === Identifier.BATTERY_TOWER_2_CAPACITY_AH) return 50;
+    if (reg === Identifier.BATTERY_TOWER_2_VOLTAGE) return 200;
+    if (reg === Identifier.BATTERY_TOWER_2_SOC) return missing ? null : 0;
+    return read(reg);
+  };
+  await poll();
+  expect(battery.setUnavailable).toHaveBeenCalledWith('status.tower_incomplete');
+  expect(battery.setAvailable).not.toHaveBeenCalled();
+  expect(battery.getCapabilityValue('measure_battery')).toBeNull();
+  expect(battery.triggerSOCHasChanged).not.toHaveBeenCalled();
+  missing = false;
+  await poll();
+  expect(battery.getCapabilityValue('measure_battery')).toBe(25);
+  expect(battery.setAvailable).toHaveBeenCalledTimes(1);
+  expect(battery.triggerSOCHasChanged).toHaveBeenCalledWith(25);
+});
