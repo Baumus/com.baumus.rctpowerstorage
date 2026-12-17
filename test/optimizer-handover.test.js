@@ -126,8 +126,11 @@ function fixture() {
     });
     await host.onInit();
     const toggle = async (value) => {
-      await listeners.onoff(value);
+      const accepted = listeners.onoff(value);
+      const completion = host.switchTask;
+      await accepted;
       caps.onoff = value;
+      await completion;
     };
     return {
       host, toggle, caps, listener: listeners.onoff,
@@ -1671,6 +1674,69 @@ describe('Energy Optimizer tile', function() {
     expect(host.fetchPricesFromTibber).toHaveBeenCalledTimes(2);
   });
 
+  test('Homey acknowledges OFF and ON while release reads stall beyond 1000 ms', async function() {
+    const { boot, conn, values } = fixture();
+    const { host, toggle, listener, caps } = await boot();
+    await toggle(true);
+    conn.write.mockClear();
+    const read = Promise.withResolvers();
+    conn.query.mockImplementationOnce(() => read.promise);
+    await expect(listener(false)).resolves.toBe(true);
+    caps.onoff = false;
+    await expect(listener(true)).resolves.toBe(true);
+    caps.onoff = true;
+    await jest.advanceTimersByTimeAsync(1500);
+    expect(host.controlStopped).toBe(true);
+    expect(host.fetchPricesFromTibber).toHaveBeenCalledTimes(1);
+    expect(conn.write).not.toHaveBeenCalled();
+    read.resolve(SOCStrategy.toString(values.get(strategy)));
+    await host.switchTask;
+    expect(conn.write.mock.calls).toEqual([...normal, ...charge]);
+    expect(host.fetchPricesFromTibber).toHaveBeenCalledTimes(2);
+    expect(host.releasePending).toBe(false);
+  });
+
+  test('unknown startup stays unavailable until defaults and a fresh verified slot', async function() {
+    const { boot, conn, values, battery, settings } = fixture();
+    const { host, toggle } = await boot();
+    host.setAvailable.mockClear(); // Exclude initial RCTDevice.onInit().
+    delete host.setUnavailable;
+    host.getAvailable = () => !host.unavailableReason;
+    host.homey.clock = { getTimezone: () => 'Europe/Berlin' };
+    settings.tibber_home_id = 'home';
+    settings.tibber_token = 'fixture';
+    delete host.fetchPricesFromTibber;
+    const today = Array.from({ length: 120 }, (_, i) => ({
+      startsAt: new Date(Date.now() + i * 900000).toISOString(), total: 0.1,
+    }));
+    const home = { id: 'home', currentSubscription: { priceInfo: { today } } };
+    host._fetchWithRetry = jest.fn(async () => ({
+      ok: true, json: async () => ({ data: { viewer: { homes: [home] } } }),
+    }));
+    const original = conn.writeMode;
+    conn.writeMode = async () => {
+      values.set(strategy, SOCStrategy.EXTERNAL);
+      return { outcome: 'unknown', verified: 0 };
+    };
+    await toggle(true);
+    expect(host.unavailableReason).toContain('Mode request unknown');
+    expect(battery.getStoreValue('optimizer_override')).toMatchObject({ uncertain: true });
+    conn.writeMode = original;
+    battery.conn = conn;
+    await host.updateDeviceData();
+    expect(host.releasePending).toBe(true);
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(host.setAvailable).not.toHaveBeenCalled();
+    normal.forEach(([reg, value]) => values.set(reg, value));
+    await host.updateDeviceData();
+    expect(conn.write).not.toHaveBeenCalled();
+    expect(host.setAvailable).not.toHaveBeenCalled();
+    jest.advanceTimersByTime(900000);
+    await host.updateDeviceData();
+    expect(conn.write.mock.calls).toEqual(charge);
+    expect(host.setAvailable).toHaveBeenCalledTimes(1);
+  });
+
   async function checkRapidToggle(blocked) {
     const {
       boot, conn, values, store,
@@ -1699,7 +1765,7 @@ describe('Energy Optimizer tile', function() {
     if (!blocked) {
       await host.switchWrite;
       expect(store.get('optimizer_enabled')).toBe(true);
-      expect(host.controlStopped).toBe(false);
+      expect(host.controlStopped).toBe(true);
     }
     const last = toggle(false);
     persist.resolve();

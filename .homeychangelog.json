@@ -199,5 +199,9 @@
   "4.5.5": {
     "en": "Restore the bundled inverter and planning libraries so devices can load after an update.",
     "de": "Wechselrichter- und Planungsbibliotheken sind wieder enthalten, damit die Geräte nach einem Update starten können."
+  },
+  "4.5.6": {
+    "en": "Respond promptly to optimizer switches and wait for inverter handback before restarting. Unconfirmed changes still require verification.",
+    "de": "Der Optimierer reagiert schneller auf Schaltbefehle und wartet vor dem Neustart auf die Rückgabe. Unbestätigte Änderungen müssen weiterhin geprüft werden."
   }
 }

@@ -75,6 +75,7 @@ class EnergyOptimizerDevice extends RCTDevice {
   // Any subsequent unavailable report supersedes our configuration error.
   setUnavailable(message) {
     this.configUnavailable = false;
+    this.modeUnavailable = false;
     return super.setUnavailable(message);
   }
 
@@ -300,7 +301,10 @@ class EnergyOptimizerDevice extends RCTDevice {
 
     this.registerCapabilityListener('onoff', (value) => {
       if (lifecycle !== this.lifecycle) return false;
-      return this.onCapabilityOnoff(value);
+      // Acknowledge persisted intent, not completion of inverter I/O or planning.
+      this.switchTask = this.onCapabilityOnoff(value);
+      this.switchTask.catch((error) => this.error('Optimizer transition failed', error));
+      return this.switchWrite?.then(() => true) ?? true;
     });
     // Start optimizer if enabled
     if (this.getCapabilityValue('onoff')) {
@@ -314,7 +318,7 @@ class EnergyOptimizerDevice extends RCTDevice {
     }
 
     // Call parent's onInit to start polling (no connection needed)
-    await super.onInit(lifecycle);
+    await super.onInit(lifecycle, { markAvailable: !this.modeUnavailable && !this.configUnavailable && !this.releasePending });
   }
 
   /**
@@ -340,32 +344,39 @@ class EnergyOptimizerDevice extends RCTDevice {
     const wasRunning = !this.controlStopped;
     if (value && wasRunning && (this._updateDeviceDataRunning || this.delivery?.charge || this.startingControl
       || this.lastOptimizationSlot === slotStart(Date.now()))) return true;
-    // Only consecutive OFF requests share a handover. An intervening ON
-    // starts a new epoch even if its store write is still queued.
-    if (!value && this.handover && this.handover.epoch === this.controlEpoch) {
-      await this.handover.done;
+    // Keep OFF valid through readback, dispatch and owner cleanup.
+    // Persist newer intent independently; only the latest ON may restart.
+    const stopping = this.handover?.epoch === this.controlEpoch ? this.handover : null;
+    if (stopping && !value && stopping.write === this.switchWrite) {
+      await stopping.done;
       return true;
     }
-    const epoch = this.cancelControl();
+    const epoch = stopping ? stopping.epoch : this.cancelControl();
     const { lifecycle } = this;
     const persist = () => lifecycle === this.lifecycle && this.setStoreValue('optimizer_enabled', value);
-    this.switchWrite = (this.switchWrite || Promise.resolve()).then(persist, persist);
-    if (!value) {
+    const write = (this.switchWrite || Promise.resolve()).then(persist, persist);
+    this.switchWrite = write;
+    if (stopping) {
+      if (!value) stopping.write = write;
+      await Promise.all([write, stopping.done]);
+    } else if (!value) {
       const handover = {
-        epoch,
-        done: Promise.all([this.switchWrite, this.stopOptimizer(wasRunning)]),
+        epoch, write,
+        done: this.stopOptimizer(wasRunning),
       };
       this.handover = handover;
       try {
+        // A failed store write must not remove the release barrier early.
         await handover.done;
+        await write;
       } finally {
         if (this.handover === handover) this.handover = null;
       }
     } else {
-      await this.switchWrite;
-      if (epoch === this.controlEpoch && !this.deleted) {
-        await this.startOptimizer();
-      }
+      await write;
+    }
+    if (value && write === this.switchWrite && epoch === this.controlEpoch && !this.deleted) {
+      await this.startOptimizer();
     }
     return true;
   }
@@ -428,6 +439,7 @@ class EnergyOptimizerDevice extends RCTDevice {
       await this.setAvailable();
       if (epoch !== this.controlEpoch || slotStart(Date.now()) !== slot) return;
       this.configUnavailable = false;
+      this.modeUnavailable = false;
       await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.active'));
 
       if (epoch !== this.controlEpoch) return;
@@ -439,7 +451,11 @@ class EnergyOptimizerDevice extends RCTDevice {
       if (!this.currentStrategy && !this.releasePending) await this.releaseOverride(true);
       if (epoch !== this.controlEpoch) return;
       await this.setCapabilityValueIfChanged('optimizer_status', `${this.homey.__('status.error')}: ${error.message}`);
-      if (epoch === this.controlEpoch) await this.setUnavailable(error.message);
+      if (epoch === this.controlEpoch) {
+        const pending = this.setUnavailable(error.message);
+        this.modeUnavailable = Boolean(error.modeResult || error.cause?.modeResult);
+        await pending;
+      }
     } finally {
       if (epoch === this.controlEpoch) this.startingControl = false;
     }
@@ -710,12 +726,15 @@ class EnergyOptimizerDevice extends RCTDevice {
         const applied = await this.decideSlot(epoch, slot);
         if (!current()) return;
         const plan = this.currentStrategy;
-        if (applied === true && this.configUnavailable && epoch === this.controlEpoch
+        if (applied === true && (this.configUnavailable || this.modeUnavailable) && epoch === this.controlEpoch
           && !this.controlStopped && !this.deleted && !this.releasePending && this.getCapabilityValue('onoff')
           && plan && !plan.invalid && plan === this.currentStrategy && prices?.complete
           && tibberPrices.coverage(this)?.start === prices.start && !this.priceSession.degraded) {
           if (!this.getAvailable()) await this.setAvailable();
-          if (epoch === this.controlEpoch) this.configUnavailable = false;
+          if (epoch === this.controlEpoch) {
+            this.configUnavailable = false;
+            this.modeUnavailable = false;
+          }
         }
       } else if (this.lastOptimizationSlot === slot && (!wasControlled || this.controlledId)) {
         await this.checkReserve();
