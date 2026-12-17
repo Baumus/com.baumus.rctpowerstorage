@@ -2,6 +2,7 @@
 
 const { returnMode } = require('../../lib/settings-policy');
 
+const migrate = require('./migration');
 const towerSoc = require('../../lib/tower-soc');
 const modeControl = require('./mode-control');
 const { acquiredAt, recordPower } = require('../../lib/power-sample');
@@ -15,61 +16,14 @@ class MyDevice extends RCTDevice {
     await this.setSettings({ native_return: true });
   }
 
-
   /**
    * onInit is called when the device is initialized.
    */
   async onInit() {
     const lifecycle = this.beginLifecycle();
     this.log('MyDevice has been initialized');
-    await super.onInit(lifecycle);
+    await migrate(this, lifecycle);
     if (this.lifecycle !== lifecycle) return;
-
-    // Migrate device class from solarpanel to battery
-    if (this.getClass() !== 'battery') {
-      this.log('Migrating device class from solarpanel to battery');
-      await this.setClass('battery').catch(this.error);
-      if (this.lifecycle !== lifecycle) return;
-    }
-
-    // Migrate meter_power capabilities for charged/discharged tracking
-    if (!this.hasCapability('meter_power.charged')) {
-      this.log('Adding meter_power.charged capability');
-      await this.addCapability('meter_power.charged');
-      if (this.lifecycle !== lifecycle) return;
-      // Migrate existing meter_power value if it exists
-      if (this.hasCapability('meter_power')) {
-        const oldValue = this.getCapabilityValue('meter_power') || 0;
-        await this.setCapabilityValue('meter_power.charged', oldValue / 2);
-        if (this.lifecycle !== lifecycle) return;
-        await this.setCapabilityValue('meter_power.discharged', oldValue / 2);
-        if (this.lifecycle !== lifecycle) return;
-      } else {
-        await this.setCapabilityValue('meter_power.charged', 0);
-        if (this.lifecycle !== lifecycle) return;
-      }
-    }
-    if (!this.hasCapability('meter_power.discharged')) {
-      this.log('Adding meter_power.discharged capability');
-      await this.addCapability('meter_power.discharged');
-      if (this.lifecycle !== lifecycle) return;
-      if (!this.getCapabilityValue('meter_power.discharged')) {
-        await this.setCapabilityValue('meter_power.discharged', 0);
-        if (this.lifecycle !== lifecycle) return;
-      }
-    }
-    // Remove old meter_power capability if it exists
-    if (this.hasCapability('meter_power')) {
-      this.log('Removing old meter_power capability');
-      await this.removeCapability('meter_power');
-      if (this.lifecycle !== lifecycle) return;
-    }
-
-    // Check if migration is needed for capability
-    if (this.hasCapability('soc_stratgey') === false) {
-      await this.addCapability('soc_strategy');
-      if (this.lifecycle !== lifecycle) return;
-    }
 
     // Initialize energy tracking
     this._lastUpdate = Date.now();
@@ -77,6 +31,9 @@ class MyDevice extends RCTDevice {
     this._batteryTowerCount = 1;
     this._tower1CapacityKWh = 0;
     this._tower2CapacityKWh = 0;
+
+    await super.onInit(lifecycle, { markAvailable: false });
+    if (this.lifecycle !== lifecycle || !this.conn) return;
 
     // Error handling for connection errors
     try {

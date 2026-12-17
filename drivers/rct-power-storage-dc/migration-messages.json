@@ -1,0 +1,13 @@
+{
+  "de": "RCT: Prüfe alte Flows. Ersetze „Batterieleistung (Legacy)“ durch „Batterieleistung“ (+ Laden, − Entladen). Der frühere Inverter-Tag und die Karten für Wechselrichter, Netz und Hausverbrauch nutzen jetzt Batterieleistung.",
+  "en": "RCT: Check old Flows. Replace “Battery Power (Legacy)” with “Battery Power” (+ charging, − discharging). The old inverter tag and inverter, grid and household load cards now use battery power.",
+  "nl": "RCT: Controleer oude Flows. Vervang ‘Batterij Vermogen (Legacy)’ door ‘Batterij Vermogen’ (+ laden, − ontladen). De oude omvormertag en kaarten voor omvormer, net en huisverbruik gebruiken nu batterijvermogen.",
+  "fr": "RCT : vérifiez vos anciens Flows. Remplacez « Puissance Batterie (Legacy) » par « Puissance Batterie » (+ charge, − décharge). L’ancien tag de l’onduleur et les cartes onduleur, réseau et consommation utilisent la puissance batterie.",
+  "it": "RCT: verifica i vecchi Flow. Sostituisci “Potenza Batteria (Legacy)” con “Potenza Batteria” (+ carica, − scarica). Il vecchio tag inverter e le schede inverter, rete e consumi domestici ora usano la potenza della batteria.",
+  "sv": "RCT: Kontrollera äldre Flows. Byt ”Batteri Effekt (Legacy)” mot ”Batteri Effekt” (+ laddning, − urladdning). Den gamla växelriktartaggen och korten för växelriktare, elnät och hushåll använder nu batterieffekten.",
+  "no": "RCT: Sjekk gamle Flows. Bytt «Batteri Effekt (Legacy)» til «Batteri Effekt» (+ lading, − utlading). Den gamle vekselrettertaggen og kortene for vekselretter, strømnett og husforbruk bruker nå batterieffekten.",
+  "es": "RCT: revisa los Flows antiguos. Cambia «Potencia Batería (Legacy)» por «Potencia Batería» (+ carga, − descarga). La antigua etiqueta del inversor y las tarjetas de inversor, red y consumo doméstico ahora usan la potencia de la batería.",
+  "da": "RCT: Tjek gamle Flows. Erstat ”Batterieffekt (Legacy)” med ”Batterieffekt” (+ opladning, − afladning). Det gamle invertertag og kortene for inverter, elnet og husforbrug bruger nu batterieffekten.",
+  "ru": "RCT: проверьте старые Flow. Замените «Мощность Батареи (Legacy)» на «Мощность Батареи» (+ заряд, − разряд). Старый тег инвертора и карточки инвертора, сети и потребления дома теперь используют мощность батареи.",
+  "pl": "RCT: sprawdź stare Flow. Zamień „Moc Baterii (Legacy)” na „Moc Baterii” (+ ładowanie, − rozładowanie). Stary tag falownika i karty falownika, sieci i zużycia domowego używają teraz mocy baterii."
+}
