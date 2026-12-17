@@ -35,8 +35,8 @@ module.exports = class MyDevice extends RCTDevice {
     this.log('Grid Meter Device has been added');
   }
 
-  async onSettings({ oldSettings, newSettings, changedKeys }) {
-    this.log('Grid Meter Device settings where changed');
+  async onSettings(settings) {
+    this.applyPollingSetting(settings);
   }
 
   async onRenamed(name) {

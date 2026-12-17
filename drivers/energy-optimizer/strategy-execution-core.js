@@ -176,7 +176,7 @@ function decideBatteryMode(params) {
     && (typeof minSocThresholdPercent === 'number' && Number.isFinite(minSocThresholdPercent))
     && currentSocPercent <= minSocThresholdPercent;
 
-  const SOLAR_START_THRESHOLD_W = 50;
+  const SOLAR_START_THRESHOLD_W = thresholds?.pvThreshold ?? 50;
   const SOLAR_HEADROOM_RESERVATION_THRESHOLD_W = 300;
   const isSolarActive = (typeof solarProductionW === 'number' && Number.isFinite(solarProductionW))
     && solarProductionW > SOLAR_START_THRESHOLD_W;

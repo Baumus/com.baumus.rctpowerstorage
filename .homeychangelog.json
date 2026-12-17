@@ -1,4 +1,8 @@
 {
+  "4.7.0": {
+    "en": "Configurable reserve, wear and PV detection, safer limits and device repair. Removed unused price factor and minimum profit.",
+    "de": "Reserve, Verschleiß und PV-Erkennung einstellbar, sichere Grenzen und Geräteauswahl per Reparatur. Preisfaktor und Mindestgewinn entfernt."
+  },
   "4.6.1": {
     "en": "Clear a retained optimizer warning after confirmed inverter reconciliation on upgrade.",
     "de": "Entfernt eine alte Optimierer-Warnung nach bestätigtem Wechselrichterabgleich beim Update."

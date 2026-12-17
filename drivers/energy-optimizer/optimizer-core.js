@@ -272,6 +272,7 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     targetSoc,
     chargePowerKW,
     gridLimitW,
+    wearEur = 0,
     planningTime,
     gridBlockedUntil,
     intervalHours = 0.25,
@@ -290,7 +291,7 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     return null;
   }
 
-  if (![batteryCapacity, chargePowerKW, currentSoc, targetSoc, efficiencyLoss, intervalHours].every(Number.isFinite)
+  if (wearEur < 0 || wearEur > 0.2 || ![wearEur, batteryCapacity, chargePowerKW, currentSoc, targetSoc, efficiencyLoss, intervalHours].every(Number.isFinite)
     || efficiencyLoss < 0 || efficiencyLoss >= 1 || intervalHours <= 0
     || indexedData.some((slot) => !Number.isFinite(slot.total))
     || batteryCapacity <= 0 || chargePowerKW <= 0) {
@@ -393,8 +394,8 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     variables[cVar] = { totalCost: price };
     // Each AC kWh diverted to storage forgoes one export credit.
     variables[scVar] = { totalCost: solarTariffEurPerKWh };
-    variables[d0Var] = { totalCost: -price };
-    variables[d1Var] = { totalCost: -price };
+    variables[d0Var] = { totalCost: wearEur - price };
+    variables[d1Var] = { totalCost: wearEur - price };
     variables[sVar] = {
       totalCost: 0,
     };
@@ -560,7 +561,7 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
   // 5) Solve and replay the selected exclusive flows.
   let plan;
   try {
-    plan = solveExclusive(model, indexedData, etaCharge, options, startTime);
+    plan = solveExclusive(model, indexedData, etaCharge, options, startTime, wearEur);
   } catch (error) {
     if (logger) logger.log(`LP solver error: ${error.message}`);
     return null;
@@ -670,7 +671,8 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
   const equalInventory = Math.abs(terminalEnergyKWh - currentEnergyKWh) <= 1e-6;
   const exportEnergyKWh = Math.max(0, surplusKWh - totalSolarChargeKWh);
   const exportRevenueEur = exportEnergyKWh * solarTariffEurPerKWh;
-  const importCostEur = optimizedTotalCost + exportRevenueEur;
+  const wearCostEur = totalDischargeKWh * wearEur;
+  const importCostEur = optimizedTotalCost + exportRevenueEur - wearCostEur;
   const importReductionEur = baselineImportCostEur - importCostEur;
   const netReductionEur = baselineCost - optimizedTotalCost;
   const equalInventorySavings = equalInventory ? netReductionEur : null;
@@ -707,6 +709,7 @@ function optimizeStrategyWithLp(indexedData, params, history, options = {}) {
     economics: {
       baselineImportCostEur,
       baselineExportRevenueEur,
+      ...(wearEur ? { wearCostEur } : {}),
       importCostEur,
       exportEnergyKWh,
       exportRevenueEur,

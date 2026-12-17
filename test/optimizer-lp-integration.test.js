@@ -3,7 +3,7 @@
 const lpSolver = require('../lib/javascript-lp-solver/src/main');
 const { optimizeStrategyWithLp } = require('../drivers/energy-optimizer/optimizer-core');
 
-function dispatch(prices, loadWatts, efficiencyLoss) {
+function dispatch(prices, loadWatts, efficiencyLoss, wearEur = 0) {
   const intervals = prices.map((total, index) => ({ index, intervalOfDay: index, total }));
   const history = {
     consumptionHistory: loadWatts.map(watts => [watts]),
@@ -18,6 +18,7 @@ function dispatch(prices, loadWatts, efficiencyLoss) {
     chargePowerKW: 4,
     intervalHours: 0.25,
     efficiencyLoss,
+    wearEur,
   }, history, { lpSolver });
 }
 
@@ -54,4 +55,12 @@ describe('Optimizer with the bundled LP solver', () => {
     // Buy 1.5 kWh early, then import 1 kWh at 0.35 and 1.75 kWh at 0.30.
     expect(plan.economics.optimizedCost).toBeCloseTo(0.10 + 0.06 + 0.35 + 1.75 * 0.30, 6);
   });
+});
+
+test('wear suppresses marginal cycles without changing the import bill of a profitable cycle', () => {
+  const plan = dispatch([0.10, 0.30], [0, 4000], 0, 0.05);
+  expect(plan.economics.wearCostEur).toBeCloseTo(0.05);
+  expect(plan.economics.importCostEur).toBeCloseTo(0.10);
+  expect(plan.savings).toBeCloseTo(0.15);
+  expect(dispatch([0.10, 0.14], [0, 4000], 0, 0.05).totalDischargeKWh).toBe(0);
 });

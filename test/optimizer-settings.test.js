@@ -16,7 +16,7 @@ function fixture(enabled = true) {
     battery_device_id: 'old',
     target_soc: 85,
     charge_power_kw: 6,
-    min_soc_threshold: 7,
+    reserve_soc: 10,
   };
   const host = Object.assign(new Optimizer(), {
     homey: { __: (key) => key, clock: { getTimezone: () => 'Europe/Berlin' } },
@@ -44,7 +44,7 @@ function fixture(enabled = true) {
     })),
     executeOptimizationStrategy: jest.fn(async () => true),
     calculateOptimalStrategy: jest.fn(async () => {
-      host.currentStrategy = { reserve: host.getSetting('min_soc_threshold') };
+      host.currentStrategy = { reserve: host.getSetting('reserve_soc') };
     }),
   });
   host.normalizeNumericSettings();
@@ -96,7 +96,7 @@ describe('optimizer settings commit', function() {
   });
 
   for (const patch of [
-    { min_soc_threshold: 0 },
+    { reserve_soc: 20 },
     { solar_feed_in_cent_per_kwh: 0 },
     { solar_feed_in_cent_per_kwh: 12 },
     { grid_device_id: 'meter' },
@@ -108,10 +108,9 @@ describe('optimizer settings commit', function() {
       solar_device_id: 'pv',
       target_soc: 90,
       charge_power_kw: 4,
-      min_soc_threshold: 12,
+      reserve_soc: 12,
       battery_efficiency_loss: 5,
       min_profit_cent_per_kwh: 3,
-      expensive_price_factor: 1.2,
     },
   ]) {
     test(`one fresh decision after Homey commits ${JSON.stringify(patch)}`, async function() {
@@ -126,7 +125,6 @@ describe('optimizer settings commit', function() {
           normalizedTargetSoc: 0.9,
           normalizedChargePowerKW: 4,
           normalizedEfficiencyLoss: 0.05,
-          normalizedExpensivePriceFactor: 1.2,
         });
       }
       expect(host.currentStrategy).toBeNull();
@@ -147,20 +145,20 @@ describe('optimizer settings commit', function() {
       expect(host.calculateOptimalStrategy).toHaveBeenCalledWith({
         force: true, measuredSoc: 55, measuredCapacity: patch.battery_device_id ? 16 : 10,
       });
-      expect(host.currentStrategy.reserve).toBe(settings.min_soc_threshold);
+      expect(host.currentStrategy.reserve).toBe(settings.reserve_soc);
       expect(host.executeOptimizationStrategy).toHaveBeenCalledTimes(1);
     });
   }
 
   for (const patch of [
-    { battery_device_id: ' ' }, { min_soc_threshold: 95 }, { charge_power_kw: NaN },
+    { battery_device_id: ' ' }, { reserve_soc: 95 }, { charge_power_kw: NaN },
     { solar_feed_in_cent_per_kwh: -1 }, { solar_feed_in_cent_per_kwh: 101 },
     { solar_feed_in_cent_per_kwh: '7' }, { solar_feed_in_cent_per_kwh: NaN },
     { battery_efficiency_loss: -1 }, { forecast_days: 1.5 }, { tibber_token: '' },
   ]) {
     test(`rejects invalid snapshots atomically ${JSON.stringify(patch)}`, async function() {
       const { host, change } = fixture();
-      await expect(change({ target_soc: 91, grid_device_id: 'new', ...patch })).rejects.toThrow();
+      await expect(change({ target_soc: 95, grid_device_id: 'new', ...patch })).rejects.toThrow();
       expect(host.normalizedTargetSoc).toBe(0.85);
       expect(host.controlEpoch).toBe(1);
       expect(host._deviceCache.size).toBe(1);
@@ -171,14 +169,14 @@ describe('optimizer settings commit', function() {
     });
   }
 
-  test('zero reserve does not clear a partly charged battery log at the default threshold', async function() {
+  test('high reserve does not clear a partly charged battery log above seven percent', async function() {
     const { host, settings, change } = fixture(false);
-    await change({ min_soc_threshold: 0 });
-    settings.min_soc_threshold = 0;
+    await change({ reserve_soc: 20 });
+    settings.reserve_soc = 20;
     host.batteryChargeLog = [{ charged: 1 }];
     host.lastMeterReading = null;
     host.getDeviceById = () => ({});
-    host.getCapabilitySafe = (device, key) => (key === 'measure_battery' ? 5 : 0);
+    host.getCapabilitySafe = (device, key) => (key === 'measure_battery' ? 15 : 0);
     host.queueStoreValue = jest.fn();
     await host.trackBatteryCharging(0);
     expect(host.lastMeterReading).not.toBeNull();
@@ -206,7 +204,7 @@ describe('optimizer settings commit', function() {
   for (const tariffFirst of [false, true]) {
     test(`overlap: tariff first = ${tariffFirst}, recover once then plan at committed power`, async function() {
       const tariff = { tibber_token: 'replacement' };
-      const params = { target_soc: 91, charge_power_kw: 3 };
+      const params = { target_soc: 95, charge_power_kw: 3 };
       const [first, second] = tariffFirst ? [tariff, params] : [params, tariff];
       const {
         host, settings, change, pending, release,
@@ -239,7 +237,7 @@ describe('optimizer settings commit', function() {
       expect(host.error).not.toHaveBeenCalled();
       expect(host._fetchWithRetry).toHaveBeenCalledTimes(2);
       expect(plan).toHaveBeenCalledTimes(1);
-      expect(plan.mock.calls[0][1]).toMatchObject({ chargePowerKW: 3, targetSoc: 0.91 });
+      expect(plan.mock.calls[0][1]).toMatchObject({ chargePowerKW: 3, targetSoc: 0.95 });
       expect(host.executeOptimizationStrategy).toHaveBeenCalledTimes(1);
     });
   }
@@ -247,20 +245,20 @@ describe('optimizer settings commit', function() {
   test('rejected overlap leaves the pending target and settled prices intact', async function() {
     const {
       host, change, pending, release, session,
-    } = await delayedChange({ target_soc: 91 });
+    } = await delayedChange({ target_soc: 95 });
     await expect(change({ tibber_token: '', charge_power_kw: 2 })).rejects.toThrow();
     release();
     await pending;
     expect(host.priceSession).toBe(session);
     expect(host.refreshPriceSettings).toBe(false);
-    expect(host.normalizedTargetSoc).toBe(0.91);
+    expect(host.normalizedTargetSoc).toBe(0.95);
     expect(host.normalizedChargePowerKW).toBe(6);
     expect(host.releaseOverride).toHaveBeenCalledTimes(1);
   });
 
   for (const deleting of [false, true]) {
     test(`pending settings never resume after ${deleting ? 'deletion' : 'OFF'}`, async function() {
-      const { host, pending, release } = await delayedChange({ target_soc: 91 });
+      const { host, pending, release } = await delayedChange({ target_soc: 95 });
       host.setStoreValue = jest.fn();
       if (deleting) await host.onDeleted();
       else await host.onCapabilityOnoff(false);

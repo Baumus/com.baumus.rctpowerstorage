@@ -16,7 +16,7 @@
     "load_household"
   ],
   "capabilitiesOptions": {
-    "measure_power": { 
+    "measure_power": {
       "title": {
         "en": "Battery Power",
         "nl": "Batterij Vermogen",
@@ -29,7 +29,7 @@
         "da": "Batterieffekt",
         "ru": "Мощность Батареи",
         "pl": "Moc Baterii"
-      }        
+      }
     },
     "meter_power.charged": {
       "title": {
@@ -164,7 +164,9 @@
   "settings": [
     {
       "type": "group",
-      "label": { "en": "RCT Power Storage DC" },
+      "label": {
+        "en": "RCT Power Storage DC"
+      },
       "children": [
         {
           "id": "DeviceId",
@@ -228,14 +230,23 @@
           "value": 20,
           "label": {
             "en": "Polling interval in seconds"
+          },
+          "min": 10,
+          "max": 300,
+          "step": 1,
+          "hint": {
+            "en": "Seconds. Applied without restart.",
+            "de": "Sekunden. Übernahme ohne Neustart."
           }
         }
       ]
     },
     {
       "type": "group",
-      "label": { "en": "Grid Charging Management" },
-      "children" : [
+      "label": {
+        "en": "Grid Charging Management"
+      },
+      "children": [
         {
           "id": "enable_inverter_management",
           "type": "checkbox",
@@ -246,7 +257,7 @@
           "hint": {
             "en": "USE AT YOUR OWN RISK !!! - Activate features to manage inverter operation by sending commands and writing values to the inverter's memory. You as user are fully responsible for any harm or damage caused. Please feel free to review the source code on GitHub first before activating this feature."
           }
-       },
+        },
         {
           "id": "max_grid_charge_power",
           "type": "number",
@@ -259,6 +270,20 @@
           },
           "hint": {
             "en": "The maximum power in Watt the inverter is allowed to charge the battery from the grid."
+          },
+          "step": 1
+        },
+        {
+          "id": "native_return",
+          "type": "checkbox",
+          "value": false,
+          "label": {
+            "en": "Native return (Internal, grid off)",
+            "de": "Native Rückgabe (Internal, Netz aus)"
+          },
+          "hint": {
+            "en": "Disable for custom defaults.",
+            "de": "Für eigene Standardwerte deaktivieren."
           }
         },
         {
@@ -273,7 +298,8 @@
           },
           "hint": {
             "en": "Set the default maximum grid charging power in watts. This value will be used when the inverter is reset to standard operations after grid charging. The standard value is 0 watts and should only be changed if you know what you are doing."
-          }
+          },
+          "step": 1
         },
         {
           "id": "default_soc_strategy",
@@ -285,98 +311,98 @@
           "values": [
             {
               "id": "SOC",
-                "label": {
-                    "en": "Maintain SOC",
-                    "nl": "SOC behouden",
-                    "de": "SOC halten",
-                    "fr": "Maintenir SOC",
-                    "it": "Mantieni SOC",
-                    "sv": "Behåll SOC",
-                    "no": "Behold SOC",
-                    "es": "Mantener SOC",
-                    "da": "Behold SOC",
-                    "ru": "Поддерживать SOC",
-                    "pl": "Utrzymuj SOC"
-                }
+              "label": {
+                "en": "Maintain SOC",
+                "nl": "SOC behouden",
+                "de": "SOC halten",
+                "fr": "Maintenir SOC",
+                "it": "Mantieni SOC",
+                "sv": "Behåll SOC",
+                "no": "Behold SOC",
+                "es": "Mantener SOC",
+                "da": "Behold SOC",
+                "ru": "Поддерживать SOC",
+                "pl": "Utrzymuj SOC"
+              }
             },
             {
               "id": "Constant",
               "label": {
-                  "en": "Constant",
-                  "nl": "Constante",
-                  "de": "Konstante",
-                  "fr": "Constante",
-                  "it": "Costante",
-                  "sv": "Konstant",
-                  "no": "Konstant",
-                  "es": "Constante",
-                  "da": "Konstant",
-                  "ru": "Константа",
-                  "pl": "Stała"
+                "en": "Constant",
+                "nl": "Constante",
+                "de": "Konstante",
+                "fr": "Constante",
+                "it": "Costante",
+                "sv": "Konstant",
+                "no": "Konstant",
+                "es": "Constante",
+                "da": "Konstant",
+                "ru": "Константа",
+                "pl": "Stała"
               }
             },
             {
               "id": "External",
               "label": {
-                  "en": "External",
-                  "nl": "Extern",
-                  "de": "Extern",
-                  "fr": "Externe",
-                  "it": "Esterno",
-                  "sv": "Extern",
-                  "no": "Ekstern",
-                  "es": "Externo",
-                  "da": "Ekstern",
-                  "ru": "Внешний",
-                  "pl": "Zewnętrzny"
+                "en": "External",
+                "nl": "Extern",
+                "de": "Extern",
+                "fr": "Externe",
+                "it": "Esterno",
+                "sv": "Extern",
+                "no": "Ekstern",
+                "es": "Externo",
+                "da": "Ekstern",
+                "ru": "Внешний",
+                "pl": "Zewnętrzny"
               }
             },
             {
               "id": "Middle Voltage",
               "label": {
-                  "en": "Middle Voltage",
-                  "nl": "Middenspanning",
-                  "de": "Mittlere Spannung",
-                  "fr": "Tension Moyenne",
-                  "it": "Tensione Media",
-                  "sv": "Mellan Spänning",
-                  "no": "Mellomspenning",
-                  "es": "Voltaje Medio",
-                  "da": "Mellem Spænding",
-                  "ru": "Среднее Напряжение",
-                  "pl": "Średnie Napięcie"
+                "en": "Middle Voltage",
+                "nl": "Middenspanning",
+                "de": "Mittlere Spannung",
+                "fr": "Tension Moyenne",
+                "it": "Tensione Media",
+                "sv": "Mellan Spänning",
+                "no": "Mellomspenning",
+                "es": "Voltaje Medio",
+                "da": "Mellem Spænding",
+                "ru": "Среднее Напряжение",
+                "pl": "Średnie Napięcie"
               }
             },
             {
               "id": "Internal",
               "label": {
-                  "en": "Internal",
-                  "nl": "Intern",
-                  "de": "Intern",
-                  "fr": "Interne",
-                  "it": "Interno",
-                  "sv": "Intern",
-                  "no": "Intern",
-                  "es": "Interno",
-                  "da": "Intern",
-                  "ru": "Внутренний",
-                  "pl": "Wewnętrzny"
+                "en": "Internal",
+                "nl": "Intern",
+                "de": "Intern",
+                "fr": "Interne",
+                "it": "Interno",
+                "sv": "Intern",
+                "no": "Intern",
+                "es": "Interno",
+                "da": "Intern",
+                "ru": "Внутренний",
+                "pl": "Wewnętrzny"
               }
             },
             {
               "id": "Schedule",
               "label": {
-                  "en": "Schedule",
-                  "nl": "Schema",
-                  "de": "Zeitplan",
-                  "fr": "Horaire",
-                  "it": "Programma",
-                  "sv": "Schema",
-                  "no": "Timeplan",
-                  "es": "Programa",
-                  "da": "Tidsplan",
-                  "ru": "Расписание",
-                  "pl": "Harmonogram"
+                "en": "Schedule",
+                "nl": "Schema",
+                "de": "Zeitplan",
+                "fr": "Horaire",
+                "it": "Programma",
+                "sv": "Schema",
+                "no": "Timeplan",
+                "es": "Programa",
+                "da": "Tidsplan",
+                "ru": "Расписание",
+                "pl": "Harmonogram"
               }
             }
           ],
@@ -399,7 +425,9 @@
     },
     {
       "type": "group",
-      "label": { "en": "Battery Module 0" },
+      "label": {
+        "en": "Battery Module 0"
+      },
       "children": [
         {
           "id": "battery_module_0_serial",
@@ -407,7 +435,7 @@
           "value": "",
           "label": {
             "en": "Serial Number"
-          } 
+          }
         },
         {
           "id": "battery_module_0_health",
@@ -415,13 +443,15 @@
           "value": "",
           "label": {
             "en": "Health Status"
-          } 
+          }
         }
       ]
     },
     {
       "type": "group",
-      "label": { "en": "Battery Module 1" },
+      "label": {
+        "en": "Battery Module 1"
+      },
       "children": [
         {
           "id": "battery_module_1_serial",
@@ -429,7 +459,7 @@
           "value": "",
           "label": {
             "en": "Serial Number"
-          } 
+          }
         },
         {
           "id": "battery_module_1_health",
@@ -437,13 +467,15 @@
           "value": "",
           "label": {
             "en": "Health Status"
-          } 
+          }
         }
       ]
     },
     {
       "type": "group",
-      "label": { "en": "Battery Module 2" },
+      "label": {
+        "en": "Battery Module 2"
+      },
       "children": [
         {
           "id": "battery_module_2_serial",
@@ -451,7 +483,7 @@
           "value": "",
           "label": {
             "en": "Serial Number"
-          } 
+          }
         },
         {
           "id": "battery_module_2_health",
@@ -459,13 +491,15 @@
           "value": "",
           "label": {
             "en": "Health Status"
-          } 
+          }
         }
       ]
     },
     {
       "type": "group",
-      "label": { "en": "Battery Module 3" },
+      "label": {
+        "en": "Battery Module 3"
+      },
       "children": [
         {
           "id": "battery_module_3_serial",
@@ -473,7 +507,7 @@
           "value": "",
           "label": {
             "en": "Serial Number"
-          } 
+          }
         },
         {
           "id": "battery_module_3_health",
@@ -481,13 +515,15 @@
           "value": "",
           "label": {
             "en": "Health Status"
-          } 
+          }
         }
       ]
     },
     {
       "type": "group",
-      "label": { "en": "Battery Module 4" },
+      "label": {
+        "en": "Battery Module 4"
+      },
       "children": [
         {
           "id": "battery_module_4_serial",
@@ -495,7 +531,7 @@
           "value": "",
           "label": {
             "en": "Serial Number"
-          } 
+          }
         },
         {
           "id": "battery_module_4_health",
@@ -503,13 +539,15 @@
           "value": "",
           "label": {
             "en": "Health Status"
-          } 
+          }
         }
       ]
     },
     {
       "type": "group",
-      "label": { "en": "Battery Module 5" },
+      "label": {
+        "en": "Battery Module 5"
+      },
       "children": [
         {
           "id": "battery_module_5_serial",
@@ -517,7 +555,7 @@
           "value": "",
           "label": {
             "en": "Serial Number"
-          } 
+          }
         },
         {
           "id": "battery_module_5_health",
@@ -525,13 +563,15 @@
           "value": "",
           "label": {
             "en": "Health Status"
-          } 
+          }
         }
       ]
     },
     {
       "type": "group",
-      "label": { "en": "Battery Module 6" },
+      "label": {
+        "en": "Battery Module 6"
+      },
       "children": [
         {
           "id": "battery_module_6_serial",
@@ -539,7 +579,7 @@
           "value": "",
           "label": {
             "en": "Serial Number"
-          } 
+          }
         },
         {
           "id": "battery_module_6_health",
@@ -547,7 +587,7 @@
           "value": "",
           "label": {
             "en": "Health Status"
-          } 
+          }
         }
       ]
     }

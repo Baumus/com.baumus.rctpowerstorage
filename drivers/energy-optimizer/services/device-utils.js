@@ -1,6 +1,7 @@
 'use strict';
 
-const { PRICE_TIMEZONE } = require('../constants');
+const policy = require('../../../lib/settings-policy');
+
 
 /**
  * Small device utility helpers.
@@ -25,7 +26,7 @@ function formatLocalizedTime(host, date) {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-    timeZone: PRICE_TIMEZONE,
+    timeZone: policy.zone(host),
   });
 }
 

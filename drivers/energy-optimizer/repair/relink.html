@@ -1,0 +1,32 @@
+<h2>Link devices / Geräte zuordnen</h2>
+<p>Switch optimizer off first. / Optimierer vorher ausschalten.</p>
+<form><div id="sources"></div><button disabled>Save / Speichern</button></form>
+<script>
+const form = document.querySelector('form');
+const button = form.querySelector('button');
+Homey.emit('get_available_devices').then(devices => {
+  for (const key of ['battery','solar','grid']) {
+    const label = document.createElement('label');
+    label.textContent = {battery:'Battery / Batterie',solar:'PV',grid:'Grid / Netz'}[key];
+    const select = document.createElement('select');
+    select.name = key + '_device_id';
+    select.required = true;
+    select.add(new Option('—', ''));
+    if (key !== 'battery') select.add(new Option('None / Ohne', '-'));
+    for (const device of devices[key]) select.add(new Option(device.name, device.id));
+    label.appendChild(select);
+    document.getElementById('sources').appendChild(label);
+  }
+  button.disabled = false;
+}).catch(e => Homey.alert(e.message));
+form.onsubmit = async event => {
+  event.preventDefault();
+  button.disabled = true;
+  try {
+    const data = Object.fromEntries(new FormData(form));
+    for (const key in data) if (data[key] === '-') data[key] = '';
+    await Homey.emit('validate', data);
+    Homey.done();
+  } catch (e) { button.disabled = false; Homey.alert(e.message); }
+};
+</script>
