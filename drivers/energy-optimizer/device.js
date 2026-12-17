@@ -404,6 +404,8 @@ class EnergyOptimizerDevice extends RCTDevice {
     try {
       // Reconcile a persisted attempt before waiting on prices after restart.
       if (this.controlledId && this.getStoreValue('grid_attempt_until') && !this.delivery) {
+        // Handback may finish in a later poll, before any price session exists.
+        this.refreshPriceSettings = !this.priceSession;
         await this.releaseOverride(true);
         if (epoch !== this.controlEpoch || this.releasePending) return;
       }

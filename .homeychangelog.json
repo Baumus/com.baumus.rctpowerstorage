@@ -1,4 +1,8 @@
 {
+  "4.7.8": {
+    "en": "Resume electricity price retrieval and planning after delayed inverter handback at startup.",
+    "de": "Nach verzögerter Rückgabe der Wechselrichtersteuerung beim Start werden Strompreise wieder abgerufen und Ladepläne berechnet."
+  },
   "4.7.7": {
     "en": "Clearer monochrome icons for optimizer status, next charge start and estimated savings.",
     "de": "Besser lesbare einfarbige Symbole für Optimiererstatus, nächsten Ladestart und geschätzte Ersparnis."
