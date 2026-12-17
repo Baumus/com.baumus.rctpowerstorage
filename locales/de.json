@@ -217,7 +217,6 @@
       "device_not_found": "Gerät nicht gefunden"
     },
     "status": {
-    "soc_unavailable": "Ladestand nicht verfügbar. Bitte auf gültige Batteriedaten warten.",
     "tower_incomplete": "Batterietürme unvollständig – Ladestand unbekannt",
       "labels": {
         "optimizer": "Optimizer",

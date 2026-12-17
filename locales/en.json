@@ -220,7 +220,6 @@
       "device_not_found": "Device not found"
     },
     "status": {
-    "soc_unavailable": "Charge level unavailable. Wait for valid battery readings.",
     "tower_incomplete": "Incomplete battery tower data – charge level unknown",
       "labels": {
         "optimizer": "Optimizer",
