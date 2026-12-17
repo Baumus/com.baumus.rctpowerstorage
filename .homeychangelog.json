@@ -1,4 +1,8 @@
 {
+  "4.7.7": {
+    "en": "Clearer monochrome icons for optimizer status, next charge start and estimated savings.",
+    "de": "Besser lesbare einfarbige Symbole für Optimiererstatus, nächsten Ladestart und geschätzte Ersparnis."
+  },
   "4.7.6": {
     "en": "The battery level Flow condition now reports unavailable data as an error instead of treating it as a low charge level. Valid zero readings still work.",
     "de": "Die Flow-Bedingung für den Ladestand meldet fehlende Daten als Fehler statt als niedrigen Ladestand. Gültige 0 % bleiben auswertbar."

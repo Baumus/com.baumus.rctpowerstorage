@@ -19,6 +19,6 @@
   "decimals": 2,
   "getable": true,
   "setable": false,
-  "icon": "/assets/estimated-savings.svg",
+  "icon": "/assets/estimated-savings-mono.svg",
   "uiComponent": "sensor"
 }
