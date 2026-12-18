@@ -28,6 +28,7 @@ class MyDevice extends RCTDevice {
 
     // Initialize energy tracking
     this._lastUpdate = Date.now();
+    this.displayReading = null;
     this._lastBatteryPower = 0;
     this._batteryTowerCount = null;
     this._tower1CapacityKWh = 0;
@@ -175,6 +176,7 @@ class MyDevice extends RCTDevice {
         snapshot = await readTowers(this);
       } catch (error) {
         if (this.powerPoll !== poll || this.deleted) return;
+        this.displayReading = null;
         this.log('Incomplete tower data', error);
         await this.setUnavailable(this.homey.__('status.tower_incomplete'));
         if (this.powerPoll === poll) await this.setCapabilityValue('measure_battery', null);
@@ -183,6 +185,7 @@ class MyDevice extends RCTDevice {
       if (this.powerPoll !== poll || this.deleted) return;
       this._batteryTowerCount = snapshot.count;
       [this._tower1CapacityKWh, this._tower2CapacityKWh] = snapshot.capacities;
+      this.displayReading = { snapshot, connection, lifecycle: this.lifecycle, socket: connection.conn };
       await this.setCapMeasureBattery(snapshot.percent);
       if (this.powerPoll !== poll) return;
 
@@ -355,6 +358,17 @@ class MyDevice extends RCTDevice {
   }
 
   // Control must not reuse a persisted Homey capability or substitute tower 1 on failure.
+  getDisplayReading() {
+    const data = this.displayReading;
+    if (!data || this.deleted || data.connection !== this.conn || data.lifecycle !== this.lifecycle
+      || data.socket !== this.conn?.conn || data.socket?.destroyed || !this.getAvailable()) return null;
+    const { measuredAt, stored, total } = data.snapshot;
+    const age = Date.now() - measuredAt;
+    const limit = 1000 * (Number(this.getSetting('polling_interval')) || 60) + 10000;
+    if (!(age >= 0 && age <= limit && total > 0 && stored >= 0 && stored <= total)) return null;
+    return { measuredAt, currentSoc: stored / total, storedKWh: stored, batteryCapacity: total };
+  }
+
   setControlTowers(capacities) {
     this._controlTowerCount = capacities.length;
     this.controlCapacities = capacities;

@@ -408,6 +408,20 @@ function getEnergyFlowSummary(host, optimizerEnabled) {
   };
 }
 
+function measuredBattery(host) {
+  const id = host.getSetting?.('battery_device_id');
+  const battery = id && host.getDeviceById?.('rct-power-storage-dc', id);
+  const reading = battery?.getDisplayReading?.();
+  const targetSoc = (host.getSetting?.('target_soc') ?? 85) / 100;
+  const reserve = policy.floor(host);
+  return {
+    targetSoc, reserve, refill: reserve - 1,
+    ...(reading || {}),
+    availableCapacityToTarget: reading
+      ? Math.max(0, targetSoc * reading.batteryCapacity - reading.storedKWh) : null,
+  };
+}
+
 function buildDashboardSummary(host, strategyOverride = null) {
   const strategy = strategyOverride || host.currentStrategy || {};
   const now = host._dashboardSummaryNow instanceof Date ? host._dashboardSummaryNow : new Date();
@@ -431,6 +445,7 @@ function buildDashboardSummary(host, strategyOverride = null) {
     timeZone: policy.zone(host),
     roundTripPercent: Number.isFinite(host.normalizedEfficiencyLoss) ? 100 * (1 - host.normalizedEfficiencyLoss) ** 2 : null,
     gridLimitW: strategy.effectiveGridW ?? null,
+    measuredBattery: measuredBattery(host),
     generatedAt: now.toISOString(),
     optimizer: {
       enabled: optimizerEnabled,

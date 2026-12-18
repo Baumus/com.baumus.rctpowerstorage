@@ -36,3 +36,10 @@ test('confirmed single zero and unknown topology are distinct', async function()
   await expect(towers(fixture(1))).resolves.toMatchObject({ count: 1, percent: 0 });
   await expect(towers(fixture(0))).rejects.toThrow('Unknown');
 });
+
+test('preserves timestamp and weighted stored energy before display rounding', async () => {
+  const before = Date.now();
+  const reading = await towers(fixture(2));
+  expect(reading.measuredAt).toBeGreaterThanOrEqual(before);
+  expect(reading.stored / reading.total).toBeCloseTo(0.4);
+});

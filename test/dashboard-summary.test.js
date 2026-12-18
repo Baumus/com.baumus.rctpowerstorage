@@ -288,3 +288,18 @@ it('distinguishes a failed solve from an uneconomic window', function() {
   const summary = buildDashboardSummary(createHost(), { invalid: true, chargeIntervals: [], dischargeIntervals: [] });
   expect(summary.currentReason).toBe('Ladeplan konnte nicht berechnet werden.');
 });
+
+test('keeps measured energy separate from plan and never substitutes plan for missing data', () => {
+  let reading = { currentSoc: 0.0964, storedKWh: 1.928, batteryCapacity: 20 };
+  const host = createHost({
+    getSetting: (key) => ({ battery_device_id: 'rct', target_soc: 85, reserve_soc: 10 })[key],
+    getDeviceById: () => ({ getDisplayReading: () => reading }),
+    currentStrategy: { batteryStatus: { currentSoc: 0.1, targetSoc: 0.85 }, chargeIntervals: [], dischargeIntervals: [] },
+  });
+  const result = buildDashboardSummary(host).measuredBattery;
+  expect(result).toMatchObject({ ...reading, reserve: 10, refill: 9 });
+  expect(result.availableCapacityToTarget).toBeCloseTo(15.072);
+  reading = null;
+  expect(buildDashboardSummary(host).measuredBattery.currentSoc).toBeUndefined();
+  expect(buildDashboardSummary(host).measuredBattery.availableCapacityToTarget).toBeNull();
+});
