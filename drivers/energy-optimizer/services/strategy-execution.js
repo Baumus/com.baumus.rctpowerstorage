@@ -389,7 +389,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
   if (inputs?.reserveOnly && (decision.mode === BATTERY_MODE.IDLE || currentSocPercent > policy.floor(host))) return false;
   const base = inputs?.reserveOnly ? { mode: BATTERY_MODE.CONSTANT, intervalIndex: decision.intervalIndex } : decision;
   decision = reserve.protect(base, currentSocPercent, inputs?.capacity, gridTarget(host),
-    host.getStoreValue?.('grid_attempt_until') > Date.now(), policy.floor(host));
+    host.getStoreValue?.('grid_attempt_until') > Date.now(), policy.floor(host), reserve.solarSurplus(host, inputs));
 
   // PV kickstart:
   // Some inverter setups won't start PV generation while in CONSTANT.

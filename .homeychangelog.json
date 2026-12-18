@@ -1,4 +1,8 @@
 {
+  "4.7.9": {
+    "en": "Allow live solar surplus to charge the battery at the reserve limit, including between planning intervals.",
+    "de": "Solarüberschuss kann die Batterie auch an der Reservegrenze und zwischen Planintervallen laden."
+  },
   "4.7.8": {
     "en": "Resume electricity price retrieval and planning after delayed inverter handback at startup.",
     "de": "Nach verzögerter Rückgabe der Wechselrichtersteuerung beim Start werden Strompreise wieder abgerufen und Ladepläne berechnet."

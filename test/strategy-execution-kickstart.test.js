@@ -148,6 +148,26 @@ describe('strategy-execution PV kickstart', function() {
     };
   }
 
+  it('releases a reserve lock within the slot and protects again when PV fades', async () => {
+    const { host, battery } = slotDispatch();
+    const slot = Math.floor(Date.now() / 900000) * 900000;
+    host.lastOptimizationSlot = slot;
+    host.lastBatteryMode = 'CONSTANT';
+    battery.readControlSoc = async () => 10;
+    const inputs = { battery, current: () => true, grid: -386, solar: 813, chargeW: -5 };
+    host.decisionInputs.mockResolvedValue(inputs);
+    await host.reconcileSlot(1, slot);
+    expect(battery.enableDefaultOperatingMode).toHaveBeenCalledTimes(1);
+    expect(host.lastBatteryMode).toBe('NORMAL');
+    Object.assign(inputs, { grid: 0, chargeW: 380 });
+    await host.reconcileSlot(1, slot);
+    expect(battery.disableBatteryDischarge).not.toHaveBeenCalled();
+    Object.assign(inputs, { grid: 220, chargeW: 0, solar: 100 });
+    await host.reconcileSlot(1, slot);
+    expect(battery.disableBatteryDischarge).toHaveBeenCalledTimes(1);
+    expect(host.lastBatteryMode).toBe('CONSTANT');
+  });
+
   async function heartbeat(solarW, mode) {
     const {
       host, battery, solar, plan,

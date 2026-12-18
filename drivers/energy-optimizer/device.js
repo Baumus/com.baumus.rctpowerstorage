@@ -740,7 +740,7 @@ class EnergyOptimizerDevice extends RCTDevice {
   async reconcileSlot(epoch, slot) {
     const plan = this.currentStrategy;
     const active = this.delivery;
-    const mode = active?.charge && active.running ? 'CHARGE' : this.lastBatteryMode;
+    let mode = active?.charge && active.running ? 'CHARGE' : this.lastBatteryMode;
     const current = () => !this.deleted && !this.controlStopped && this.getCapabilityValue('onoff')
       && !this.startingControl && !this.pendingSettings && !this.releasePending && !this.ownerRelease
       && epoch === this.controlEpoch && plan === this.currentStrategy && active === this.delivery
@@ -769,7 +769,9 @@ class EnergyOptimizerDevice extends RCTDevice {
       await this.releaseOverride(true);
       return;
     }
-    if (mode !== 'CHARGE' && value <= policy.floor(this) && (mode !== 'CONSTANT'
+    const surplus = mode !== 'CHARGE' && reserve.solarSurplus(this, inputs);
+    if (surplus) mode = 'NORMAL';
+    if (!surplus && mode !== 'CHARGE' && value <= policy.floor(this) && (mode !== 'CONSTANT'
       || (value <= policy.floor(this) - 1 && !(this.getStoreValue('grid_attempt_until') > Date.now())))) {
       await this.executeOptimizationStrategy(slot, { ...inputs, reserveOnly: true });
       return;
@@ -789,6 +791,13 @@ class EnergyOptimizerDevice extends RCTDevice {
       socExpires: expires,
       watts: active?.watts,
     }, epoch);
+    if (applied && current() && mode !== 'CHARGE') {
+      this.lastBatteryMode = mode;
+      this.updateLiveEnergyState?.({
+        decisionMode: mode, gridPowerW: inputs.grid, solarPowerW: inputs.solar,
+        batteryPowerW: inputs.chargeW, source: 'strategy-execution',
+      });
+    }
     if (!applied && current()) this.scheduleRecheck();
   }
 
