@@ -1179,6 +1179,18 @@ describe('Energy Optimizer tile', function() {
     expect(conn.write.mock.calls).toEqual([...full, ...normal]);
   });
 
+  test('watchdog records an outstanding read without waiting for transport', async function() {
+    const { battery, report, conn } = await metered({ budget: 0.2 });
+    battery.readDelivery = async (trace) => {
+      trace.phase = 'grid';
+      return new Promise(() => {});
+    };
+    await jest.advanceTimersByTimeAsync(60000);
+    expect(report().diagnostics.pending).toMatchObject({ phase: 'grid', elapsedMs: 55000 });
+    expect(report().reason).toBe('Meter unavailable');
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
   test('a stalled meter cannot defer the scheduled release or replay after ON', async function() {
     const {
       conn, toggle, host,

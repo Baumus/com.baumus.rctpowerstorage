@@ -1,5 +1,7 @@
 'use strict';
 
+const deliveryMonitor = require('../../lib/delivery-monitor');
+
 const { returnMode } = require('../../lib/settings-policy');
 
 const migrate = require('./migration');
@@ -126,6 +128,10 @@ class MyDevice extends RCTDevice {
 
       // RCT 0x400f015b: positive discharge, negative charge (evcc-io/rct v0.3.0).
       const connection = this.conn;
+      if (deliveryMonitor.pending.has(connection)) {
+        await deliveryMonitor.pending.get(connection);
+        if (this.powerPoll !== poll || this.conn !== connection) return;
+      }
       const batteryPowerRaw = await connection.queryFloat32(Identifier.BATTERY_POWER_W);
       if (this.powerPoll !== poll) return;
       const received = acquiredAt(connection, Identifier.BATTERY_POWER_W, batteryPowerRaw);
@@ -190,18 +196,30 @@ class MyDevice extends RCTDevice {
       if (this.powerPoll !== poll) return;
 
       // Grid power (keep custom capability)
+      if (deliveryMonitor.pending.has(this.conn)) {
+        await deliveryMonitor.pending.get(this.conn);
+        if (this.powerPoll !== poll || this.conn !== connection) return;
+      }
       const tgridpower = await this.conn.queryFloat32(Identifier.TOTAL_GRID_POWER_W);
       if (this.powerPoll !== poll) return;
       await this.setCapabilityValue('total_grid_power', Math.round(tgridpower));
       if (this.powerPoll !== poll) return;
 
       // Household load (keep custom capability)
+      if (deliveryMonitor.pending.has(this.conn)) {
+        await deliveryMonitor.pending.get(this.conn);
+        if (this.powerPoll !== poll || this.conn !== connection) return;
+      }
       const loadhousehold = await this.conn.queryFloat32(Identifier.LOAD_HOUSEHOLD_POWER_W);
       if (this.powerPoll !== poll) return;
       await this.setCapabilityValue('load_household', Math.round(loadhousehold));
       if (this.powerPoll !== poll) return;
 
       // SOC Strategy
+      if (deliveryMonitor.pending.has(this.conn)) {
+        await deliveryMonitor.pending.get(this.conn);
+        if (this.powerPoll !== poll || this.conn !== connection) return;
+      }
       const deviceSOCStrategy = await this.conn.query(Identifier.POWER_MNG_SOC_STRATEGY);
       if (this.powerPoll !== poll) return;
       await this.setCapSOCStrategy(deviceSOCStrategy);
@@ -220,8 +238,16 @@ class MyDevice extends RCTDevice {
       }
 
       // Solar power (keep custom capability)
+      if (deliveryMonitor.pending.has(this.conn)) {
+        await deliveryMonitor.pending.get(this.conn);
+        if (this.powerPoll !== poll || this.conn !== connection) return;
+      }
       const solarpowera = await this.conn.queryFloat32(Identifier.SOLAR_GEN_A_POWER_W);
       if (this.powerPoll !== poll) return;
+      if (deliveryMonitor.pending.has(this.conn)) {
+        await deliveryMonitor.pending.get(this.conn);
+        if (this.powerPoll !== poll || this.conn !== connection) return;
+      }
       const solarpowerb = await this.conn.queryFloat32(Identifier.SOLAR_GEN_B_POWER_W);
       if (this.powerPoll !== poll) return;
       const solarpower = solarpowera + solarpowerb;
@@ -330,35 +356,55 @@ class MyDevice extends RCTDevice {
     return modeControl.matchesGridCharge(this, watts);
   }
 
-  async readDelivery() {
+  async readDelivery(trace = {}, valid = () => true) {
+    trace.phase = 'connect';
     await this.ensureConnection({ throwOnError: true });
     const { conn } = this;
     const began = Date.now();
+    trace.queuedAt = began;
+    trace.phase = 'queue';
+    const check = () => {
+      if (!valid()) throw new Error('Expired delivery read');
+    };
+    check();
     // Read both registers in one FIFO job. Earlier jobs can repopulate
     // the cache after a caller-side eviction.
     const socket = conn.conn;
     const registers = [Identifier.BATTERY_POWER_W, Identifier.TOTAL_GRID_POWER_W];
     const readPair = async () => {
+      trace.queueMs = Date.now() - began;
+      trace.pairAt = Date.now();
       const pair = [];
       for (const register of registers) {
         if (this.conn !== conn || socket !== conn.conn || socket?.destroyed) throw new Error('Delivery source changed');
+        check();
+        trace.phase = pair.length ? 'grid' : 'battery';
+        const start = Date.now();
+        trace.registerAt = start;
+        if (start - trace.pairAt > 5000) throw new Error('Invalid delivery pair');
         conn.cache.entries.delete(register.id);
-        pair.push(await conn._queryNow(register));
+        try {
+          pair.push(await conn._queryNow(register));
+        } finally {
+          trace[`${trace.phase}Ms`] = Date.now() - start;
+        }
       }
       if (socket !== conn.conn || socket?.destroyed) throw new Error('Delivery source changed');
       return pair;
     };
     const [raw, gridW] = conn._enqueueRequest && conn._queryNow
-      ? await conn._enqueueRequest(readPair)
+      ? await deliveryMonitor.priority(conn, () => conn._enqueueRequest(readPair))
       : await Promise.all(registers.map((register) => {
         conn.cache.entries.delete(register.id);
         return conn.queryFloat32(register);
       }));
     const at = Date.now();
     if (conn !== this.conn || at < began) throw new Error('Delivery source changed');
+    trace.phase = 'validate';
+    if (socket !== conn.conn || socket?.destroyed) throw new Error('Delivery source changed');
     if (!Number.isFinite(raw)) throw new Error('Invalid delivery pair');
     return {
-      batteryW: -raw, gridW, at, span: at - began,
+      batteryW: -raw, gridW, at, span: at - (trace.pairAt ?? began),
     };
   }
 

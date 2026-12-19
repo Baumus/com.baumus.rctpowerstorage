@@ -55,6 +55,14 @@ async function settle(host, slot, reason, released = false) {
     reason,
     start,
     through: at,
+    diagnostics: {
+      polls: slot.polls || 0,
+      maxQueueMs: slot.maxQueueMs || 0,
+      maxPairMs: slot.maxPairMs || 0,
+      lastFailure: slot.lastFailure || null,
+      lastRecoveryMs: slot.lastRecoveryMs ?? null,
+      pending: slot.trace ? { ...slot.trace, elapsedMs: Date.now() - slot.trace.started } : null,
+    },
     missedSamples: slot.misses || 0,
     unobservedMs: (slot.unobserved || 0) + (slot.gap ? Math.max(0, Math.min(Date.now(), slot.deadline) - at) : 0),
     plannedGridKWh: budget,
@@ -109,7 +117,13 @@ function schedule(host, slot) {
   const poll = async () => {
     if (host.delivery !== slot || Date.now() >= slot.deadline) return;
     try {
-      const sample = await slot.battery.readDelivery();
+      slot.polls = (slot.polls || 0) + 1;
+      const trace = { started: Date.now(), phase: 'read' };
+      slot.trace = trace;
+      const sample = await slot.battery.readDelivery(trace, () => host.delivery === slot
+        && Date.now() < slot.deadline && (!slot.charge || Date.now() - slot.at < MAX_GAP_MS));
+      slot.maxQueueMs = Math.max(slot.maxQueueMs || 0, trace.queueMs || 0);
+      slot.maxPairMs = Math.max(slot.maxPairMs || 0, sample.span || 0);
       if (host.delivery !== slot) return;
       if (Date.now() >= slot.deadline || sample.at >= slot.deadline) {
         await finish(host, slot, 'Delivery deadline');
@@ -128,11 +142,13 @@ function schedule(host, slot) {
       if (slot.charge && (slot.gap || sample.at - slot.at > 2 * SAMPLE_MS)) {
         // Never credit an unobserved period as delivered energy. Reserve
         // the missing period against the budget separately.
+        slot.lastRecoveryMs = sample.at - slot.at;
         slot.unobserved = (slot.unobserved || 0) + sample.at - slot.at;
         slot.at = sample.at;
         slot.confirmations = 0;
         slot.gap = false;
       }
+      slot.trace = null;
       account(slot, sample);
       arm();
       try {
@@ -142,11 +158,20 @@ function schedule(host, slot) {
       }
     } catch (error) {
       if (host.delivery !== slot) return;
+      const message = error?.message || '';
+      const type = message.match(/^(Invalid delivery pair|Receive timed out|Max retries reached|Delivery source changed|Expired delivery read)/);
+      slot.lastFailure = { ...slot.trace, at: Date.now(), cause: type?.[1] || String(error?.code || 'read_error').slice(0, 32) };
+      slot.trace = null;
       const transient = /^(Invalid delivery pair|Receive timed out|Max retries reached)/.test(error?.message)
         || error?.code === 'ETIMEDOUT';
+      if (Date.now() >= slot.deadline) {
+        await finish(host, slot, 'Delivery deadline');
+        return;
+      }
       if (slot.charge && transient && Date.now() - slot.at < MAX_GAP_MS && Date.now() < slot.deadline) {
         slot.gap = true;
         slot.misses = (slot.misses || 0) + 1;
+        if (slot.misses === 1) host.log('Delivery measurement gap', slot.lastFailure);
         slot.confirmations = 0;
         slot.timer = host.homey.setTimeout(() => poll().catch(fail), 2000);
         return;

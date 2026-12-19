@@ -225,7 +225,8 @@ async function handback(host, epoch, reason) {
   const interrupted = host.delivery;
   await host.releaseOverride(true);
   if (host.controlStopped || host.controlEpoch !== epoch) return false;
-  const key = host.releasePending ? 'status.release_pending' : 'status.battery_use_enabled';
+  const releasedStatus = reason === 'Meter unavailable' ? 'status.grid_meter_stop' : 'status.battery_use_enabled';
+  const key = host.releasePending ? 'status.release_pending' : releasedStatus;
   await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__(key));
   if (host.releasePending || host.controlStopped || host.controlEpoch !== epoch || host.delivery?.running) return false;
   host.lastBatteryMode = BATTERY_MODE.NORMAL;

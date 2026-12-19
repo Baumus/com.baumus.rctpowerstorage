@@ -643,8 +643,9 @@ class EnergyOptimizerDevice extends RCTDevice {
     if (epoch === this.controlEpoch) {
       const coverage = tibberPrices.coverage(this);
       const missing = coverage?.complete === false;
-      const fallback = this.currentStrategy?.invalid ? 'dashboard.current_reason.invalid_plan' : 'status.no_data';
-      const waiting = coverage?.complete && !this.currentStrategy;
+      const hasPrice = Number.isFinite(getPriceAtTime(new Date(), this.priceCache, INTERVAL_MINUTES));
+      const fallback = hasPrice || this.currentStrategy?.invalid ? 'dashboard.current_reason.invalid_plan' : 'status.no_data';
+      const waiting = (coverage?.complete || hasPrice) && !this.currentStrategy;
       let reason = waiting ? 'status.plan_waiting' : fallback;
       if (missing) reason = 'status.prices_incomplete';
       const key = this.releasePending ? 'status.release_pending' : reason;

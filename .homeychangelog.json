@@ -1,4 +1,8 @@
 {
+  "4.7.15": {
+    "en": "Separate queue wait from measurement time, defer display reads, clarify status and compare estimated grid charging with planned energy.",
+    "de": "Trennt Warte- und Messzeit, verschiebt Anzeigeabfragen, präzisiert Statusmeldungen und vergleicht geschätzte mit geplanter Netzladung."
+  },
   "4.7.14": {
     "en": "Allow 60 seconds for missing grid charge measurements without extending the charging window.",
     "de": "Toleriert Messlücken bei der Netzladung für 60 Sekunden, ohne das Ladefenster zu verlängern."

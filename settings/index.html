@@ -488,7 +488,7 @@
                 strategy = result?.strategy || {};
                 dashboardSummary = result?.dashboardSummary;
                 priceCache = (result?.priceCache || []).filter(p => Number.isFinite(p?.total));
-                renderDashboardSummary(device, dashboardSummary);
+                renderDashboardSummary(device, dashboardSummary, result?.gridBalance);
                 renderStats(strategy, dashboardSummary, device);
                 renderPriceChart(strategy, priceCache, dashboardSummary, device);
                 renderTimeline(strategy, dashboardSummary, device);
@@ -529,7 +529,7 @@
             return windows.filter(w => w.end > now);
         }
 
-        function renderDashboardSummary(device, summary) {
+        function renderDashboardSummary(device, summary, balance) {
             DISPLAY_TIME_ZONE = summary?.timeZone || 'Europe/Berlin';
             const now = Date.now();
             const state = getOptimizerUiState(device, summary);
@@ -583,6 +583,10 @@
                         <p>${esc(state.planPaused ? t('settings_page.summary.plan_paused_note') :
                             valid ? summary?.currentReason || action?.detail : label('missing'))}</p>
                         <p>${locale.startsWith('de') ? 'Gesamtwirkungsgrad' : 'Round trip'}: ${number(summary?.roundTripPercent, '%')} · ${locale.startsWith('de') ? 'Netzladelimit' : 'Grid limit'}: ${number(summary?.gridLimitW, 'W', 0)}</p>
+                        ${balance?.attempts > 0 ? `<p>${locale.startsWith('de') ? 'Netzladung seit App-Start (max. 96 Versuche): geschätzt / geplant' : 'Grid charge since startup (up to 96 attempts): estimated / planned'}
+                            ${number(balance.estimated, 'kWh')} / ${number(balance.planned, 'kWh')} · ${number(balance.percent, '%', 1)}
+                            <br>${locale.startsWith('de') ? 'Versuche / mit Messlücken / Messabbrüche' : 'Attempts / with gaps / meter stops'}:
+                            ${number(balance.attempts, '', 0)} / ${number(balance.gaps, '', 0)} / ${number(balance.stops, '', 0)}</p>` : ''}
                         <small>${label('flow')}</small>
                         <strong>${esc(state.hasLiveMeasurements && flow?.title || t('settings_page.summary.energy_flow_no_measurements'))}</strong>
                         ${state.hasLiveMeasurements ? `<p>${esc(flow?.detail)}</p>` : ''}

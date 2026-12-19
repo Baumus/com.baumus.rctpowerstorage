@@ -1,5 +1,7 @@
 'use strict';
 
+const { balance } = require('./lib/delivery-monitor');
+
 module.exports = {
   async getDevices({ homey }) {
     try {
@@ -77,6 +79,7 @@ module.exports = {
       const strategy = device.displayStrategy ? device.displayStrategy() : device.currentStrategy;
       return {
         strategy: strategy || null,
+        gridBalance: balance(device.recentGridAttempts || []),
         recentGridAttempts: device.recentGridAttempts || [],
         dashboardSummary: typeof device.buildDashboardSummary === 'function'
           ? device.buildDashboardSummary(strategy)
