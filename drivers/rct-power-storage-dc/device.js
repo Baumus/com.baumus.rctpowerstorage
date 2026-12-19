@@ -334,8 +334,23 @@ class MyDevice extends RCTDevice {
     await this.ensureConnection({ throwOnError: true });
     const { conn } = this;
     const began = Date.now();
-    const [raw, gridW] = await Promise.all([Identifier.BATTERY_POWER_W, Identifier.TOTAL_GRID_POWER_W]
-      .map((register) => {
+    // Read both registers in one FIFO job. Earlier jobs can repopulate
+    // the cache after a caller-side eviction.
+    const socket = conn.conn;
+    const registers = [Identifier.BATTERY_POWER_W, Identifier.TOTAL_GRID_POWER_W];
+    const readPair = async () => {
+      const pair = [];
+      for (const register of registers) {
+        if (this.conn !== conn || socket !== conn.conn || socket?.destroyed) throw new Error('Delivery source changed');
+        conn.cache.entries.delete(register.id);
+        pair.push(await conn._queryNow(register));
+      }
+      if (socket !== conn.conn || socket?.destroyed) throw new Error('Delivery source changed');
+      return pair;
+    };
+    const [raw, gridW] = conn._enqueueRequest && conn._queryNow
+      ? await conn._enqueueRequest(readPair)
+      : await Promise.all(registers.map((register) => {
         conn.cache.entries.delete(register.id);
         return conn.queryFloat32(register);
       }));

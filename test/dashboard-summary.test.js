@@ -26,6 +26,18 @@ function createHost(overrides = {}) {
 }
 
 describe('dashboard summary service', function() {
+  it('reports a meter stop only during the affected holding quarter', function() {
+    const start = Date.parse('2026-04-29T10:00:00Z');
+    const host = createHost({
+      lastBatteryMode: BATTERY_MODE.CONSTANT,
+      _dashboardSummaryNow: new Date(start + 180000),
+      recentGridAttempts: [{ start, reason: 'Meter unavailable' }],
+    });
+    expect(buildDashboardSummary(host).currentReason).toBe(de.status.grid_meter_stop);
+    host._dashboardSummaryNow = new Date(start + 900000);
+    expect(buildDashboardSummary(host).currentReason).not.toBe(de.status.grid_meter_stop);
+  });
+
   it('summarizes an active cheap charging window', function() {
     const host = createHost({
       lastBatteryMode: BATTERY_MODE.CHARGE,

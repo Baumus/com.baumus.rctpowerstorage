@@ -1,4 +1,8 @@
 {
+  "4.7.12": {
+    "en": "Read fresh charging measurements together and explain meter-related stops.",
+    "de": "Liest frische Lademesswerte zusammen und erklärt messbedingte Abbrüche."
+  },
   "4.7.11": {
     "en": "Protect the reserve during measured discharge after a grid attempt and report recent charging outcomes.",
     "de": "Schützt die Reserve bei gemessener Entladung nach einem Ladeversuch und zeigt Ladeergebnisse in der Diagnose."

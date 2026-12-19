@@ -10,6 +10,7 @@
     "soc_unavailable": "Charge level unavailable. Wait for valid battery readings.",
     "tower_incomplete": "Incomplete battery tower data – charge level unknown",
     "grid_requested": "Grid charge requested",
+    "grid_meter_stop": "Grid charging stopped: missing, invalid or delayed measurements.",
     "grid_unconfirmed": "Grid charge unconfirmed – check charging power",
     "grid_planned": "Grid charge planned",
     "grid_measured": "Grid charge detected",

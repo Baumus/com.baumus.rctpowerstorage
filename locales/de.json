@@ -10,6 +10,7 @@
     "soc_unavailable": "Ladestand nicht verfügbar. Bitte auf gültige Batteriedaten warten.",
     "tower_incomplete": "Batterietürme unvollständig – Ladestand unbekannt",
     "grid_requested": "Netzladung angefordert",
+    "grid_meter_stop": "Netzladung abgebrochen: Messwerte fehlten, waren ungültig oder kamen zu spät.",
     "grid_unconfirmed": "Netzladung nicht bestätigt – Ladeleistung prüfen",
     "grid_planned": "Netzladung geplant",
     "grid_measured": "Netzladung gemessen",

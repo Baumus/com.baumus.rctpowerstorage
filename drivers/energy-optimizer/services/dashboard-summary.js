@@ -441,6 +441,11 @@ function buildDashboardSummary(host, strategyOverride = null) {
   let currentReason = getCurrentReason(host, strategy, activeChargeInterval, activeDischargeInterval, optimizerEnabled);
   if (['charging', 'requested', 'unconfirmed', 'planned'].includes(currentAction.key)) currentReason = currentAction.detail;
   if (strategy.previewOnly && optimizerEnabled) currentReason = host.homey.__('status.plan_waiting');
+  const last = host.recentGridAttempts?.slice(-1)[0];
+  if (optimizerEnabled && currentAction.key === 'holding' && last?.reason === 'Meter unavailable'
+    && now.getTime() >= last.start && now.getTime() < last.start + 900000) {
+    currentReason = host.homey.__('status.grid_meter_stop');
+  }
   return {
     timeZone: policy.zone(host),
     roundTripPercent: Number.isFinite(host.normalizedEfficiencyLoss) ? 100 * (1 - host.normalizedEfficiencyLoss) ** 2 : null,
