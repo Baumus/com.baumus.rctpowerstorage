@@ -710,10 +710,15 @@ class EnergyOptimizerDevice extends RCTDevice {
     // A reserved decision is not necessarily a grid attempt. Never dispatch
     // the preview or replay the economic decision. Rebuild a fresh plan only
     // for the existing reserve-only path, including its durable grid lock.
+    // A previous grid attempt blocks charging, not protection against
+    // observed discharge. Keep the existing preview on noise or stale data.
+    const refill = () => !(this.getStoreValue('grid_attempt_until') > Date.now())
+      && inputs.soc <= policy.floor(this) - 1;
+    const draining = Number.isFinite(inputs.chargeW)
+      && inputs.chargeW < -Math.max(1, this.getSettingOrDefault('grid_tolerance_w', 50));
     const eligible = () => !this.delivery && !this.reservingGrid && !this.pvKickstart
       && inputs.battery && inputs.battery === this.getDeviceById('rct-power-storage-dc', this.getSetting('battery_device_id'))
-      && !(this.getStoreValue('grid_attempt_until') > Date.now())
-      && inputs.soc > reserve.CUTOFF && inputs.soc <= policy.floor(this) - 1
+      && inputs.soc > reserve.CUTOFF && inputs.soc <= policy.floor(this) && (refill() || draining)
       && Number.isFinite(inputs.capacity) && inputs.capacity > 0;
     if (eligible()) {
       await this.calculateOptimalStrategy({ force: true, measuredSoc: inputs.soc, measuredCapacity: inputs.capacity });

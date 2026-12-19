@@ -1,4 +1,8 @@
 {
+  "4.7.11": {
+    "en": "Protect the reserve during measured discharge after a grid attempt and report recent charging outcomes.",
+    "de": "Schützt die Reserve bei gemessener Entladung nach einem Ladeversuch und zeigt Ladeergebnisse in der Diagnose."
+  },
   "4.7.10": {
     "en": "Show measured battery level, measurement time and reserve thresholds separately from the plan.",
     "de": "Zeigt gemessenen Ladestand, Messzeit und Reservegrenzen getrennt vom Plan."

@@ -77,6 +77,7 @@ module.exports = {
       const strategy = device.displayStrategy ? device.displayStrategy() : device.currentStrategy;
       return {
         strategy: strategy || null,
+        recentGridAttempts: device.recentGridAttempts || [],
         dashboardSummary: typeof device.buildDashboardSummary === 'function'
           ? device.buildDashboardSummary(strategy)
           : null,

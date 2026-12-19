@@ -61,6 +61,12 @@ async function settle(host, slot, reason, released = false) {
     dischargeDeviationKWh: out - demand,
   };
   host.log('Slot delivery', report);
+  if (charge && slot.running) {
+    host.recentGridAttempts = [...(host.recentGridAttempts || []).slice(-95), {
+      ...report, reserve: Boolean(slot.reserve), watts: slot.watts, deadline: slot.deadline,
+      measured: Boolean(slot.measured), lastPair: slot.last || null,
+    }];
+  }
   if (charge && !released) await slot.handback(host, epoch, reason);
   if (current() && charge && slot.running && !slot.measured) evidence.warn(host, slot);
   if (!current() || host.releasePending) return;
