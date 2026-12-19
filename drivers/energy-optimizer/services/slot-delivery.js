@@ -5,6 +5,7 @@ const evidence = require('./charge-evidence');
 const { INTERVAL_MINUTES } = require('../constants');
 
 const SAMPLE_MS = 5000;
+const MAX_GAP_MS = 3 * SAMPLE_MS;
 const W_MS_PER_KWH = 3600000000;
 const KEY = 'grid_attempt_until';
 
@@ -21,6 +22,7 @@ function stop(host) {
   const slot = host.delivery;
   if (!slot) return;
   host.delivery = null;
+  if (slot.watchdog) host.homey.clearTimeout(slot.watchdog);
   if (slot.timer) host.homey.clearTimeout(slot.timer);
   if (slot.alarm) host.homey.clearTimeout(slot.alarm);
 }
@@ -40,7 +42,7 @@ function account(slot, sample) {
 // A completed early handback already released the override and stopped sampling.
 async function settle(host, slot, reason, released = false) {
   // Cover the final fraction by holding only the last recent pair.
-  if (reason === 'Delivery deadline' && slot.last && slot.deadline > slot.at
+  if (reason === 'Delivery deadline' && !slot.gap && slot.last && slot.deadline > slot.at
     && slot.deadline - slot.at <= SAMPLE_MS) {
     account(slot, { ...slot.last, at: slot.deadline });
   }
@@ -53,6 +55,8 @@ async function settle(host, slot, reason, released = false) {
     reason,
     start,
     through: at,
+    missedSamples: slot.misses || 0,
+    unobservedMs: (slot.unobserved || 0) + (slot.gap ? Math.max(0, Math.min(Date.now(), slot.deadline) - at) : 0),
     plannedGridKWh: budget,
     estimatedGridKWh: grid,
     plannedDischargeKWh: demand,
@@ -89,16 +93,48 @@ async function finish(host, slot, reason) {
 
 function schedule(host, slot) {
   const fail = (error) => host.error('Delivery reconciliation failed', error);
+  // Only fresh paired power readings renew this timer. A pending read
+  // cannot block the release request. The original slot alarm stays armed.
+  const arm = () => {
+    if (!slot.charge) return;
+    if (slot.watchdog) host.homey.clearTimeout(slot.watchdog);
+    const until = slot.at + MAX_GAP_MS;
+    if (until >= slot.deadline) return;
+    slot.watchdog = host.homey.setTimeout(() => {
+      if (host.delivery !== slot || until !== slot.at + MAX_GAP_MS) return;
+      slot.gap = true;
+      finish(host, slot, 'Meter unavailable').catch(fail);
+    }, Math.max(0, until - Date.now()));
+  };
   const poll = async () => {
     if (host.delivery !== slot || Date.now() >= slot.deadline) return;
     try {
       const sample = await slot.battery.readDelivery();
       if (host.delivery !== slot) return;
-      if (sample.at >= slot.deadline) {
+      if (Date.now() >= slot.deadline || sample.at >= slot.deadline) {
         await finish(host, slot, 'Delivery deadline');
         return;
       }
+      const now = Date.now();
+      if (slot.charge && (now - slot.at >= MAX_GAP_MS || sample.at < slot.at || sample.at > now)) {
+        slot.gap = true;
+        await finish(host, slot, 'Meter unavailable');
+        return;
+      }
+      if (slot.charge && (!Number.isFinite(sample.at) || now - sample.at > SAMPLE_MS
+        || sample.span > SAMPLE_MS || !Number.isFinite(sample.gridW) || !Number.isFinite(sample.batteryW))) {
+        throw new Error('Invalid delivery pair');
+      }
+      if (slot.charge && (slot.gap || sample.at - slot.at > 2 * SAMPLE_MS)) {
+        // Never credit an unobserved period as delivered energy. Reserve
+        // the missing period against the budget separately.
+        slot.unobserved = (slot.unobserved || 0) + sample.at - slot.at;
+        slot.at = sample.at;
+        slot.confirmations = 0;
+        slot.gap = false;
+      }
       account(slot, sample);
+      arm();
       try {
         evidence.observe(host, slot, sample);
       } catch (error) {
@@ -106,11 +142,20 @@ function schedule(host, slot) {
       }
     } catch (error) {
       if (host.delivery !== slot) return;
+      const transient = /^(Invalid delivery pair|Receive timed out|Max retries reached)/.test(error?.message)
+        || error?.code === 'ETIMEDOUT';
+      if (slot.charge && transient && Date.now() - slot.at < MAX_GAP_MS && Date.now() < slot.deadline) {
+        slot.gap = true;
+        slot.misses = (slot.misses || 0) + 1;
+        slot.confirmations = 0;
+        slot.timer = host.homey.setTimeout(() => poll().catch(fail), 2000);
+        return;
+      }
       host.error('Meter unavailable', error);
       await finish(host, slot, 'Meter unavailable');
       return;
     }
-    if (slot.charge && slot.grid >= slot.budget) {
+    if (slot.charge && slot.grid + ((slot.unobserved || 0) * slot.watts) / W_MS_PER_KWH >= slot.budget) {
       await finish(host, slot, 'Grid budget reached');
       return;
     }
@@ -124,6 +169,7 @@ function schedule(host, slot) {
     slot.running = true;
     slot.unconfirmedSince = Date.now();
     slot.at = Date.now();
+    arm();
     slot.timer = host.homey.setTimeout(() => poll().catch(fail),
       Math.min(SAMPLE_MS, Math.max(1, Math.floor((slot.deadline - slot.at) / 2))));
   };
@@ -141,7 +187,7 @@ async function prepare(host, battery, decision, epoch, handback) {
     const active = host.delivery;
     if (active.battery !== battery || active.budget !== budget || Date.now() >= active.deadline
       || battery.getSetting('max_grid_charge_power') < active.watts) return 'skip';
-    if (!active.running || await battery.matchesGridCharge(active.watts)) return 'active';
+    if (!active.running || active.gap || await battery.matchesGridCharge(active.watts)) return 'active';
     if (host.delivery !== active || Date.now() >= active.deadline) return 'skip';
     // An observed mode change (not low delivery) permits tile ON to reassert
     // the same command within the original time and energy envelope.

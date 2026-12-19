@@ -1,4 +1,8 @@
 {
+  "4.7.13": {
+    "en": "Retry brief power measurement gaps during grid charging without extending the original deadline.",
+    "de": "Überbrückt kurze Leistungsmessausfälle bei Netzladung ohne Verlängerung des Ladefensters."
+  },
   "4.7.12": {
     "en": "Read fresh charging measurements together and explain meter-related stops.",
     "de": "Liest frische Lademesswerte zusammen und erklärt messbedingte Abbrüche."

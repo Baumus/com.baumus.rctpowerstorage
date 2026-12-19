@@ -355,7 +355,8 @@ class MyDevice extends RCTDevice {
         return conn.queryFloat32(register);
       }));
     const at = Date.now();
-    if (conn !== this.conn || at < began || !Number.isFinite(raw)) throw new Error('Invalid delivery pair');
+    if (conn !== this.conn || at < began) throw new Error('Delivery source changed');
+    if (!Number.isFinite(raw)) throw new Error('Invalid delivery pair');
     return {
       batteryW: -raw, gridW, at, span: at - began,
     };

@@ -789,6 +789,7 @@ class EnergyOptimizerDevice extends RCTDevice {
       await this.releaseOverride(true);
       return;
     }
+    if (active?.charge && active.gap) return;
     const applied = await this.applyBatteryMode(battery, {
       mode,
       inputs: { ...inputs, current: () => current() && inputs.current() && withinBudget() },

@@ -1098,6 +1098,30 @@ describe('Energy Optimizer tile', function() {
     await discharge(0.1);
   });
 
+  test('transient missing power recovers without dispatch or crediting the gap', async function() {
+    const { conn, host, report } = await metered();
+    conn.queryFloat32.mockRejectedValueOnce(new Error('Receive timed out'));
+    await jest.advanceTimersByTimeAsync(8000);
+    expect(host.delivery.running).toBe(true);
+    expect(host.delivery.grid).toBe(0);
+    expect(conn.write.mock.calls).toEqual(full);
+    await jest.advanceTimersByTimeAsync(52000);
+    expect(report().unobservedMs).toBe(7000);
+    expect(report().missedSamples).toBe(1);
+    expect(report().reason).toBe('Delivery deadline');
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
+  test('invalid readings cannot renew the 15 second watchdog', async function() {
+    const { conn, meter, report } = await metered();
+    meter.gridW = NaN;
+    await jest.advanceTimersByTimeAsync(14999);
+    expect(conn.write.mock.calls).toEqual(full);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(report().reason).toBe('Meter unavailable');
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
   test('transport rejection after ACK is not a power shortfall', async function() {
     const {
       conn, host, report,
