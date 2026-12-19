@@ -1427,7 +1427,11 @@ describe('Energy Optimizer tile', function() {
         if (delay === 'stop') await new Promise((resolve) => setTimeout(resolve, 500));
         if (delay === 'status') await wait();
         if (delay === 'prefix' && sent.length === 1) await wait();
-        if (delay === 'connect') conn.conn = null;
+        // _receive is armed before send; switch sockets only after dispatch.
+        if (delay === 'connect') {
+          await Promise.resolve();
+          conn.conn = { ...socket };
+        }
         if (!['prefix', 'unknown'].includes(delay)) delay = null;
       }
       return new Datagram(Command.RESPONSE, id, data.get(id));
