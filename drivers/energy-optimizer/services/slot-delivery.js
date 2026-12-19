@@ -5,7 +5,7 @@ const evidence = require('./charge-evidence');
 const { INTERVAL_MINUTES } = require('../constants');
 
 const SAMPLE_MS = 5000;
-const MAX_GAP_MS = 3 * SAMPLE_MS;
+const MAX_GAP_MS = 60000;
 const W_MS_PER_KWH = 3600000000;
 const KEY = 'grid_attempt_until';
 

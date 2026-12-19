@@ -1,4 +1,8 @@
 {
+  "4.7.14": {
+    "en": "Allow 60 seconds for missing grid charge measurements without extending the charging window.",
+    "de": "Toleriert Messlücken bei der Netzladung für 60 Sekunden, ohne das Ladefenster zu verlängern."
+  },
   "4.7.13": {
     "en": "Retry brief power measurement gaps during grid charging without extending the original deadline.",
     "de": "Überbrückt kurze Leistungsmessausfälle bei Netzladung ohne Verlängerung des Ladefensters."

@@ -1112,10 +1112,18 @@ describe('Energy Optimizer tile', function() {
     expect(conn.write.mock.calls).toEqual([...full, ...normal]);
   });
 
-  test('invalid readings cannot renew the 15 second watchdog', async function() {
-    const { conn, meter, report } = await metered();
+  test('a shorter charging window ends even during a measurement gap', async function() {
+    const { conn, meter, report } = await metered({ left: 30 });
     meter.gridW = NaN;
-    await jest.advanceTimersByTimeAsync(14999);
+    await jest.advanceTimersByTimeAsync(30000);
+    expect(report().reason).toBe('Delivery deadline');
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
+  test('invalid readings cannot renew the 60 second watchdog', async function() {
+    const { conn, meter, report } = await metered({ budget: 0.2 });
+    meter.gridW = NaN;
+    await jest.advanceTimersByTimeAsync(59999);
     expect(conn.write.mock.calls).toEqual(full);
     await jest.advanceTimersByTimeAsync(1);
     expect(report().reason).toBe('Meter unavailable');
