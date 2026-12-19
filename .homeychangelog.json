@@ -275,5 +275,9 @@
   "4.5.6": {
     "en": "Respond promptly to optimizer switches and wait for inverter handback before restarting. Unconfirmed changes still require verification.",
     "de": "Der Optimierer reagiert schneller auf Schaltbefehle und wartet vor dem Neustart auf die Rückgabe. Unbestätigte Änderungen müssen weiterhin geprüft werden."
+  },
+  "4.7.16": {
+    "en": "Prevent missed fast inverter responses and preserve the original error when verifying writes.",
+    "de": "Schnelle Wechselrichterantworten werden zuverlässig erfasst. Beim Rücklesen bleibt die Fehlerursache erhalten."
   }
 }
