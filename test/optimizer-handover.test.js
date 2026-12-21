@@ -2051,3 +2051,38 @@ test('slow startup stays single-flight and a cancelled start cannot regain contr
     jest.useRealTimers();
   }
 });
+
+test.each([8, 1024])('calibration %i pauses handback until a normal status', async (code) => {
+  jest.useFakeTimers();
+  try {
+    const { boot, values, conn } = fixture();
+    const { host, caps } = await boot();
+    host.controlledId = 'battery';
+    for (const [reg, value] of charge) values.set(reg, value);
+    const { BatteryStatus } = require('../lib/rctjavalib/datagram');
+    const write = jest.spyOn(conn, 'writeMode').mockRejectedValueOnce(Object.assign(
+      new Error('Current status: ' + BatteryStatus.decode(code)),
+      { code: 'BATTERY_NOT_NORMAL', modeResult: { outcome: 'blocked', verified: 0 } },
+    ));
+    await host.releaseOverride(true);
+    expect(caps.optimizer_status).toBe('status.battery_' + code);
+    await host.updateDeviceData();
+    for (const value of [8, 1024, 2048, null]) {
+      jest.advanceTimersByTime(60000);
+      if (value === null) conn.query.mockRejectedValueOnce(new Error('offline'));
+      else values.set(Identifier.BATTERY_STATUS, value);
+      await host.updateDeviceData();
+      expect(host.batteryPause.code).toBe(value);
+      expect(host.releasePending).toBe(true);
+      expect(write).toHaveBeenCalledTimes(1);
+    }
+    values.set(Identifier.BATTERY_STATUS, 0);
+    jest.advanceTimersByTime(60000);
+    await host.updateDeviceData();
+    expect(host.batteryPause).toBeNull();
+    expect(host.releasePending).toBe(false);
+    expect(conn.write.mock.calls).toEqual(normal);
+  } finally {
+    jest.useRealTimers();
+  }
+});

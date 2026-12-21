@@ -1,5 +1,6 @@
 'use strict';
 
+const { Identifier, BatteryStatus } = require('../../lib/rctjavalib/datagram');
 const policy = require('../../lib/settings-policy');
 
 const { slotStart } = require('./price-recovery-core');
@@ -219,6 +220,7 @@ class EnergyOptimizerDevice extends RCTDevice {
     const lifecycle = this.beginLifecycle();
     this.cancelControl();
     this.recoveryEvents = [];
+    this.batteryPause = null;
     this.controlledBattery = null;
     this.releasePending = false;
     // Homey retains device warnings across upgrades, unlike releasePending.
@@ -418,7 +420,7 @@ class EnergyOptimizerDevice extends RCTDevice {
 
     try {
       // Reconcile a persisted attempt before waiting on prices after restart.
-      if (this.controlledId && this.getStoreValue('grid_attempt_until') && !this.delivery) {
+      if (this.batteryPause || (this.controlledId && this.getStoreValue('grid_attempt_until') && !this.delivery)) {
         // Handback may finish in a later poll, before any price session exists.
         this.refreshPriceSettings = !this.priceSession;
         await this.releaseOverride(true);
@@ -473,6 +475,7 @@ class EnergyOptimizerDevice extends RCTDevice {
       this.log('  Polling is handled by RCTDevice.startPolling()');
     } catch (error) {
       if (epoch !== this.controlEpoch) return;
+      if (this.batteryPause) return this.showBatteryPause();
       this.error('Error starting optimizer:', error);
       this.scheduleRecheck();
       if (epoch !== this.controlEpoch) return;
@@ -547,7 +550,7 @@ class EnergyOptimizerDevice extends RCTDevice {
   }
 
   scheduleRecheck() {
-    if (this.deleted || this.recheckTimer != null) return;
+    if (this.deleted || this.batteryPause || this.recheckTimer != null) return;
     const epoch = this.controlEpoch;
     // Offsets from failure: 2, 10, 30 and 60 seconds, then bounded backoff.
     const delays = [2, 8, 20, 30, 60, 120, 240, 300];
@@ -586,6 +589,7 @@ class EnergyOptimizerDevice extends RCTDevice {
   }
 
   async showStopped() {
+    if (this.batteryPause) return this.showBatteryPause();
     const key = this.releasePending ? 'status.release_pending' : 'status.stopped';
     await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__(key));
   }
@@ -613,6 +617,29 @@ class EnergyOptimizerDevice extends RCTDevice {
     }
   }
 
+  noteCalibration(error) {
+    // v2.0.1 carries the decoded phase only in the exception text.
+    if (error.code !== 'BATTERY_NOT_NORMAL' || error.modeResult?.outcome !== 'blocked'
+      || error.modeResult.verified !== 0 || !this.controlledId) return false;
+    const code = [8, 1024].find((n) => error.message?.endsWith('Current status: ' + BatteryStatus.decode(n)));
+    if (!code) return false;
+    this.batteryPause = { id: this.controlledId, code, at: Date.now() };
+    this.releasePending = true;
+    this.clearRecheck();
+    return true;
+  }
+
+  async showBatteryPause() {
+    const code = this.batteryPause?.code;
+    const key = [8, 1024].includes(code) ? code : (code == null ? 'unknown' : 'protected');
+    const message = this.homey.__('status.battery_' + key);
+    try {
+      await this.setCapabilityValueIfChanged('optimizer_status', message);
+    } catch (error) {
+      this.error('Battery status display failed', error);
+    }
+  }
+
   async clearOverride(writable, epoch) {
     if (epoch !== this.controlEpoch) return;
     // Running defaults are authoritative even without an ownership record.
@@ -627,6 +654,27 @@ class EnergyOptimizerDevice extends RCTDevice {
         throw new Error(this.homey.__('error.battery_not_found'));
       }
       const { lifecycle } = this;
+      if (this.batteryPause?.id === this.controlledId) {
+        if (!writable || this.deleted || Date.now() - this.batteryPause.at < 60000) return;
+        let code = null;
+        try {
+          await battery.ensureConnection({ throwOnError: true });
+          if (epoch !== this.controlEpoch || this.deleted || battery.deleted) return;
+          const value = await battery.conn.query(Identifier.BATTERY_STATUS);
+          if (Number.isInteger(value) && value >= 0) code = value;
+        } catch (error) {
+          this.error('Battery status unavailable', error);
+        }
+        if (epoch !== this.controlEpoch || this.deleted || battery.deleted) return;
+        this.recordRecovery('battery-status', started, String(code ?? 'unknown'));
+        if (code !== 0) {
+          this.batteryPause = { id: this.controlledId, code, at: Date.now() };
+          await this.showBatteryPause();
+          return;
+        }
+        // Zero only permits reconciliation. The library still guards every write.
+        this.batteryPause = null;
+      }
       await modeControl.release(battery, this.getData().id, () => writable && epoch === this.controlEpoch,
         () => lifecycle === this.lifecycle, (stage) => this.recordRecovery(stage));
       if (epoch !== this.controlEpoch) return;
@@ -634,6 +682,10 @@ class EnergyOptimizerDevice extends RCTDevice {
     } catch (error) {
       if (epoch !== this.controlEpoch) return;
       this.recordRecovery('release', started, error.modeResult?.outcome || 'unconfirmed');
+      if (this.noteCalibration(error)) {
+        if (!this.isDeleting) await this.showBatteryPause();
+        return;
+      }
       this.releasePending = true;
       this.scheduleRecheck();
       this.error('Inverter release not confirmed', error);
@@ -951,6 +1003,7 @@ class EnergyOptimizerDevice extends RCTDevice {
         }
       }
     } catch (error) {
+      if (current() && this.batteryPause) return this.showBatteryPause();
       if (current()) this.scheduleRecheck();
       this.error('Error in updateDeviceData:', error);
     } finally {
@@ -1167,6 +1220,7 @@ class EnergyOptimizerDevice extends RCTDevice {
         this.recordRecovery?.('apply', started, applied ? 'slow' : 'interrupted');
       }
     } catch (error) {
+      if (epoch === this.controlEpoch) this.noteCalibration?.(error);
       this.recordRecovery?.('apply', started, error.modeResult?.outcome || error.cause?.modeResult?.outcome || 'failed');
       throw error;
     }

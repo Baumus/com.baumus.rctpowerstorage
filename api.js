@@ -80,6 +80,7 @@ module.exports = {
       return {
         strategy: strategy || null,
         recovery: {
+          batteryPause: device.batteryPause || null,
           events: device.recoveryEvents || [],
           startingSince: device.startingControl ? device.startingSince : null,
           releasePending: Boolean(device.releasePending),

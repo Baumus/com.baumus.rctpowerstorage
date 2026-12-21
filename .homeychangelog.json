@@ -283,5 +283,9 @@
   "4.7.17": {
     "en": "Separate confirmed handback from local cleanup and improve optimizer recovery diagnostics.",
     "de": "Bestätigte Rückgaben bleiben bei lokalen Fehlern erhalten. Verbesserte Diagnose beim Wiederanlauf."
+  },
+  "4.7.18": {
+    "en": "Show battery calibration phase, pause optimization and recheck battery status before resuming.",
+    "de": "Der Optimierer zeigt die Kalibrierungsphase an, pausiert und prüft vor dem Wiederanlauf den Batteriestatus."
   }
 }
