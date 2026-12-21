@@ -460,7 +460,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
       if (decision.slot) decision.slot.waitingForOwner = true;
       await release.done;
       if (host.controlStopped || host.deleted || host.controlEpoch !== epoch) return false;
-      const valid = () => current() && !host.ownerRelease && !host.releasePending && host.currentStrategy === plan
+      const valid = () => !release.cleanupFailed && current() && !host.ownerRelease && !host.releasePending && host.currentStrategy === plan
         && !plan.invalid && (!decision.slot || (host.delivery === decision.slot && Date.now() < decision.slot.deadline))
         && Date.now() < expires;
       if (!valid()) {

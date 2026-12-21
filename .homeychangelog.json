@@ -279,5 +279,9 @@
   "4.7.16": {
     "en": "Prevent missed fast inverter responses and preserve the original error when verifying writes.",
     "de": "Schnelle Wechselrichterantworten werden zuverlässig erfasst. Beim Rücklesen bleibt die Fehlerursache erhalten."
+  },
+  "4.7.17": {
+    "en": "Separate confirmed handback from local cleanup and improve optimizer recovery diagnostics.",
+    "de": "Bestätigte Rückgaben bleiben bei lokalen Fehlern erhalten. Verbesserte Diagnose beim Wiederanlauf."
   }
 }

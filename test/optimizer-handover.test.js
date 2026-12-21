@@ -2001,3 +2001,53 @@ describe('Energy Optimizer tile', function() {
     expect(conn.write).not.toHaveBeenCalled();
   });
 });
+
+test.each(['owner-store', 'optimizer-warning', 'override-store', 'battery-warning'])(
+  'confirmed release survives %s without another release after polling or reboot', async (stage) => {
+    const { boot, battery, values, conn } = fixture();
+    const { host } = await boot();
+    for (const [reg, value] of charge) values.set(reg, value);
+    await host.setStoreValue('controlled_battery', 'battery');
+    host.controlledId = 'battery';
+    host.releasePending = true;
+    await battery.setStoreValue('optimizer_override', { uncertain: true });
+    const target = stage.startsWith('owner') || stage.startsWith('optimizer') ? host : battery;
+    target[stage.endsWith('store') ? 'unsetStoreValue' : 'unsetWarning'].mockRejectedValueOnce(new Error(stage));
+    const spy = jest.spyOn(modes, 'release');
+    try {
+      await host.releaseOverride(true);
+      expect(host.releasePending).toBe(false);
+      expect(host.recoveryEvents.map((e) => e.stage)).toContain(stage);
+      expect(conn.write.mock.calls).toEqual(normal);
+      for (const [reg, value] of hold) values.set(reg, value);
+      await host.updateDeviceData();
+      await boot();
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(conn.write.mock.calls).toEqual(normal);
+    } finally {
+      spy.mockRestore();
+    }
+  },
+);
+
+test('slow startup stays single-flight and a cancelled start cannot regain control', async () => {
+  jest.useFakeTimers();
+  const { boot, conn } = fixture();
+  const { host } = await boot();
+  const prices = Promise.withResolvers();
+  host.fetchPricesFromTibber.mockImplementationOnce(() => prices.promise);
+  try {
+    const start = host.startOptimizer();
+    await jest.advanceTimersByTimeAsync(93000);
+    await host.startOptimizer();
+    expect(host.fetchPricesFromTibber).toHaveBeenCalledTimes(1);
+    expect(host.recoveryEvents.some((e) => e.outcome === 'slow')).toBe(true);
+    host.cancelControl();
+    prices.resolve(true);
+    await start;
+    expect(conn.write).not.toHaveBeenCalled();
+  } finally {
+    host.cancelControl();
+    jest.useRealTimers();
+  }
+});

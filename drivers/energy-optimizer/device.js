@@ -218,6 +218,7 @@ class EnergyOptimizerDevice extends RCTDevice {
   async onInit() {
     const lifecycle = this.beginLifecycle();
     this.cancelControl();
+    this.recoveryEvents = [];
     this.controlledBattery = null;
     this.releasePending = false;
     // Homey retains device warnings across upgrades, unlike releasePending.
@@ -393,6 +394,12 @@ class EnergyOptimizerDevice extends RCTDevice {
   /**
    * Start the Energy Optimizer
    */
+  recordRecovery(stage, start = Date.now(), outcome = 'failed') {
+    this.recoveryEvents = [...(this.recoveryEvents || []).slice(-63), {
+      stage, at: Date.now(), elapsedMs: Date.now() - start, outcome,
+    }];
+  }
+
   async startOptimizer() {
     const slot = slotStart(Date.now());
     if (this.deleted || this.startingControl || this.lastOptimizationSlot === slot) return;
@@ -400,6 +407,14 @@ class EnergyOptimizerDevice extends RCTDevice {
     this.controlStopped = false;
     const epoch = this.controlEpoch;
     this.log('Starting Energy Optimizer...');
+    const started = Date.now();
+    this.startingSince = started;
+    // Observe slow startup, never break the mutex or race an unresolved write.
+    const watch = setTimeout(() => {
+      if (epoch !== this.controlEpoch || !this.startingControl) return;
+      this.recordRecovery('startup', started, 'slow');
+      this.scheduleRecheck();
+    }, 90000);
 
     try {
       // Reconcile a persisted attempt before waiting on prices after restart.
@@ -468,7 +483,14 @@ class EnergyOptimizerDevice extends RCTDevice {
         await pending;
       }
     } finally {
-      if (epoch === this.controlEpoch) this.startingControl = false;
+      clearTimeout(watch);
+      if (epoch === this.controlEpoch) {
+        this.startingControl = false;
+        this.startingSince = null;
+        this.recordRecovery('startup', started, this.currentStrategy ? 'planned' : 'no-plan');
+        if (!this.currentStrategy && !this.configUnavailable && !this.controlStopped
+          && Date.now() - started >= 90000) this.scheduleRecheck();
+      }
     }
   }
 
@@ -598,6 +620,7 @@ class EnergyOptimizerDevice extends RCTDevice {
       this.controlledId = this.getSetting?.('battery_device_id');
     }
     if (!this.controlledId) return;
+    const started = Date.now();
     try {
       const battery = this.controlledBattery || this.getDeviceById('rct-power-storage-dc', this.controlledId);
       if (!battery || battery.deleted || battery.getData().id !== this.controlledId) {
@@ -605,23 +628,12 @@ class EnergyOptimizerDevice extends RCTDevice {
       }
       const { lifecycle } = this;
       await modeControl.release(battery, this.getData().id, () => writable && epoch === this.controlEpoch,
-        () => lifecycle === this.lifecycle);
+        () => lifecycle === this.lifecycle, (stage) => this.recordRecovery(stage));
       if (epoch !== this.controlEpoch) return;
-      if (!this.isDeleting) {
-        if (this.getStoreValue('controlled_battery')) await this.unsetStoreValue('controlled_battery');
-        if (epoch !== this.controlEpoch) return;
-        if (this.releasePending || this.confirmWarningAfterBoot) {
-          await this.unsetWarning();
-          this.confirmWarningAfterBoot = false;
-        }
-      }
-      if (epoch !== this.controlEpoch) return;
-      this.controlledId = null;
-      this.controlledBattery = null;
-      this.releasePending = false;
-      this.clearRecheck();
+      this.recordRecovery('release', started, 'confirmed');
     } catch (error) {
       if (epoch !== this.controlEpoch) return;
+      this.recordRecovery('release', started, error.modeResult?.outcome || 'unconfirmed');
       this.releasePending = true;
       this.scheduleRecheck();
       this.error('Inverter release not confirmed', error);
@@ -632,6 +644,44 @@ class EnergyOptimizerDevice extends RCTDevice {
           this.error('Cannot display release warning', warningError);
         }
       }
+      return;
+    }
+    const warn = this.releasePending || this.confirmWarningAfterBoot;
+    this.controlledId = null;
+    this.controlledBattery = null;
+    this.releasePending = false;
+    this.clearRecheck();
+    if (this.isDeleting) return;
+    try {
+      if (this.getStoreValue('controlled_battery')) await this.unsetStoreValue('controlled_battery');
+    } catch (error) {
+      this.recordRecovery('owner-store');
+      this.error('Confirmed release: owner cleanup failed', error);
+      if (epoch !== this.controlEpoch) return;
+      if (this.ownerRelease?.epoch === epoch) this.ownerRelease.cleanupFailed = true;
+      try {
+        await this.unsetStoreValue('controlled_battery');
+      } catch (retryError) {
+        if (epoch !== this.controlEpoch) return;
+        try {
+          await this.setStoreValue('controlled_battery', null);
+        } catch (failure) {
+          this.recordRecovery('owner-fallback');
+          this.error('Confirmed release: stale owner may survive reboot', failure);
+        }
+      }
+    }
+    if (epoch === this.controlEpoch && warn) await this.clearControlWarning(epoch);
+  }
+
+  async clearControlWarning(epoch) {
+    try {
+      await this.unsetWarning();
+      if (epoch === this.controlEpoch) this.confirmWarningAfterBoot = false;
+    } catch (error) {
+      this.recordRecovery('optimizer-warning');
+      this.error('Cannot clear optimizer warning', error);
+      if (epoch === this.controlEpoch) this.confirmWarningAfterBoot = true;
     }
   }
 
@@ -813,8 +863,11 @@ class EnergyOptimizerDevice extends RCTDevice {
     if (this.controlStopped || !this.getCapabilityValue('onoff')) {
       if (this.releasePending && !this.deleted && !this.reconciling) {
         this.reconciling = true;
-        await this.releaseOverride(true);
-        this.reconciling = false;
+        try {
+          await this.releaseOverride(true);
+        } finally {
+          this.reconciling = false;
+        }
         if (this.controlStopped) await this.showStopped();
       }
       return; // Skip if optimizer is disabled
@@ -826,6 +879,7 @@ class EnergyOptimizerDevice extends RCTDevice {
       return;
     }
     this._updateDeviceDataRunning = true;
+    this.tickSince = Date.now();
 
     const now = new Date();
     const slot = slotStart(now.getTime());
@@ -1105,12 +1159,20 @@ class EnergyOptimizerDevice extends RCTDevice {
       watts: decision.watts,
       onVerified: decision.slot?.charge ? decision.slot.verified : undefined,
     };
-    const applied = await batteryModeService.applyBatteryMode(this, batteryDevice, decision, control);
+    const started = Date.now();
+    let applied;
+    try {
+      applied = await batteryModeService.applyBatteryMode(this, batteryDevice, decision, control);
+      if (!applied || Date.now() - started >= 5000) {
+        this.recordRecovery?.('apply', started, applied ? 'slow' : 'interrupted');
+      }
+    } catch (error) {
+      this.recordRecovery?.('apply', started, error.modeResult?.outcome || error.cause?.modeResult?.outcome || 'failed');
+      throw error;
+    }
     if (applied && current()) this.clearRecheck();
     if (applied && current() && (this.releasePending || this.confirmWarningAfterBoot)) {
-      await this.unsetWarning();
-      this.confirmWarningAfterBoot = false;
-      this.releasePending = false;
+      await this.clearControlWarning(this.controlEpoch);
     }
     return applied && current();
   }

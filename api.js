@@ -79,6 +79,12 @@ module.exports = {
       const strategy = device.displayStrategy ? device.displayStrategy() : device.currentStrategy;
       return {
         strategy: strategy || null,
+        recovery: {
+          events: device.recoveryEvents || [],
+          startingSince: device.startingControl ? device.startingSince : null,
+          releasePending: Boolean(device.releasePending),
+          tickSince: device._updateDeviceDataRunning ? device.tickSince : null,
+        },
         gridBalance: balance(device.recentGridAttempts || []),
         recentGridAttempts: device.recentGridAttempts || [],
         dashboardSummary: typeof device.buildDashboardSummary === 'function'
