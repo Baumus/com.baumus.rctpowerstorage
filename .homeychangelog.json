@@ -1,4 +1,8 @@
 {
+  "4.7.20": {
+    "en": "Give delayed telemetry reads one extra polling interval to finish without postponing optimizer ticks.",
+    "de": "Verzögerte Messabfragen erhalten einen zusätzlichen Takt, ohne den Optimierer zu verschieben."
+  },
   "4.7.15": {
     "en": "Separate queue wait from measurement time, defer display reads, clarify status and compare estimated grid charging with planned energy.",
     "de": "Trennt Warte- und Messzeit, verschiebt Anzeigeabfragen, präzisiert Statusmeldungen und vergleicht geschätzte mit geplanter Netzladung."

@@ -1,6 +1,6 @@
 {
   "id": "com.baumus.rctpowerstorage",
-  "version": "4.7.19",
+  "version": "4.7.20",
   "compatibility": ">=12.4.5",
   "sdk": 3,
   "platforms": [
