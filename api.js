@@ -76,10 +76,16 @@ module.exports = {
         homey.log('First price entry:', JSON.stringify(device.priceCache[0]));
       }
 
+      let transport = null;
+      try {
+        const battery = device.getDeviceById('rct-power-storage-dc', device.getSetting('battery_device_id'));
+        transport = battery?.conn?.transportEvents ?? null;
+      } catch { /* Optional diagnostics must not affect strategy retrieval. */ }
       const strategy = device.displayStrategy ? device.displayStrategy() : device.currentStrategy;
       return {
         strategy: strategy || null,
         recovery: {
+          transport,
           batteryPause: device.batteryPause || null,
           events: device.recoveryEvents || [],
           startingSince: device.startingControl ? device.startingSince : null,

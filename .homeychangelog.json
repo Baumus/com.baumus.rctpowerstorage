@@ -287,5 +287,9 @@
   "4.7.18": {
     "en": "Show battery calibration phase, pause optimization and recheck battery status before resuming.",
     "de": "Der Optimierer zeigt die Kalibrierungsphase an, pausiert und prüft vor dem Wiederanlauf den Batteriestatus."
+  },
+  "4.7.19": {
+    "de": "Nach Empfangszeitüberschreitungen die Verbindung wechseln, Wiederholungen begrenzen und Wartezeiten erfassen.",
+    "en": "Isolate timed-out connections, limit repeated receive timeouts and record communication delays."
   }
 }
