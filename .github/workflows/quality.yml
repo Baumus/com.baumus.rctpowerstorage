@@ -12,6 +12,7 @@ jobs:
           submodules: recursive
           persist-credentials: false
           path: candidate
+          fetch-depth: 0 # Replay tests read historical Git objects.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.event.pull_request.base.sha }}
