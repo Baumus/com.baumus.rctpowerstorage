@@ -179,6 +179,8 @@ With native return enabled the requested defaults are Internal, 0 W and grid use
 
 ## Support
 
+See [contributing](CONTRIBUTING.md) for development and [security](SECURITY.md) for confidential reports.
+
 For issues, questions, or feature requests, please visit:
 - GitHub: [https://github.com/Baumus/com.baumus.rctpowerstorage](https://github.com/Baumus/com.baumus.rctpowerstorage)
 

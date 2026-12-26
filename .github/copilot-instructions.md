@@ -1,5 +1,6 @@
 # Copilot instructions
 
+Follow [project instructions](../AGENTS.md) and [Homey requirements](../CONTRIBUTING.md).
 ## Generated files
 
 - Treat `.homeybuild/**` as generated build output.
