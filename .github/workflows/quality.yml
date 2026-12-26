@@ -1,0 +1,45 @@
+name: Homey quality
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+          path: candidate
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          submodules: recursive
+          persist-credentials: false
+          path: baseline
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - name: Check pinned dependencies and lint delta
+        shell: bash
+        run: |
+          set -euo pipefail
+          for tree in baseline candidate; do
+            (
+              cd "$tree"
+              git submodule status --recursive > "$RUNNER_TEMP/$tree.modules"
+              test -s "$RUNNER_TEMP/$tree.modules"
+              if grep -q '^[^ ]' "$RUNNER_TEMP/$tree.modules"; then exit 1; fi
+              npm ci --ignore-scripts --no-audit --no-fund
+              npm run lint -- --format json --output-file "$RUNNER_TEMP/$tree.json" || test "$?" = 1
+            )
+          done
+          python3 candidate/.github/lint_delta.py "$RUNNER_TEMP/baseline.json" "$RUNNER_TEMP/candidate.json"
+      - name: Test, build and validate without publishing
+        working-directory: candidate
+        run: |
+          npm test -- --runInBand
+          npm run build
+          npx --yes --package=homey@4.6.4 homey app validate --level publish
+          npm run verify:homey
