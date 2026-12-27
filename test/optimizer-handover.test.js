@@ -2,6 +2,7 @@
 
 'use strict';
 
+const slotDelivery = require('../drivers/energy-optimizer/services/slot-delivery');
 const { checkActiveSoc } = require('../drivers/energy-optimizer/services/strategy-execution');
 const readInputs = require('../drivers/energy-optimizer/services/decision-inputs');
 
@@ -1148,8 +1149,10 @@ describe('Energy Optimizer tile', function() {
     await jest.advanceTimersByTimeAsync(30000);
     battery.readControlSoc = async () => 100;
     const failure = new Error('accounting unavailable');
-    const record = jest.spyOn(require('../drivers/energy-optimizer/services/slot-delivery'), 'record')
-      .mockImplementationOnce(() => { throw failure; });
+    const record = jest.spyOn(slotDelivery, 'record')
+      .mockImplementationOnce(() => {
+        throw failure;
+      });
     try {
       await host.reconcileSlot(host.controlEpoch, host.delivery.start);
       expect(host.error).toHaveBeenCalledWith('Reconciliation accounting failed', failure);
