@@ -1,4 +1,8 @@
 {
+  "4.7.21": {
+    "en": "Retry paired power readings after inverter reconnection without extending the charging safety deadline.",
+    "de": "Nach erneuter Verbindung zum Wechselrichter werden beide Leistungswerte neu gelesen. Die Sicherheitsfrist der Ladung bleibt unverändert."
+  },
   "4.7.20": {
     "en": "Give delayed telemetry reads one extra polling interval to finish without postponing optimizer ticks.",
     "de": "Verzögerte Messabfragen erhalten einen zusätzlichen Takt, ohne den Optimierer zu verschieben."

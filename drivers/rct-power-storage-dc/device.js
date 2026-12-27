@@ -369,14 +369,31 @@ class MyDevice extends RCTDevice {
     check();
     // Read both registers in one FIFO job. Earlier jobs can repopulate
     // the cache after a caller-side eviction.
-    const socket = conn.conn;
+    let socket = conn.conn;
+    const checkSource = () => {
+      if (this.conn !== conn || Date.now() < began) throw new Error('Delivery source changed');
+      if (socket !== conn.conn || socket?.destroyed) {
+        const error = new Error('Delivery source changed');
+        const retired = socket?.destroyed && conn.conn === null;
+        if (retired || (socket && conn.conn && socket !== conn.conn && !conn.conn.destroyed)) {
+          error.code = 'RCT_DELIVERY_SOCKET_ROTATED';
+        }
+        throw error;
+      }
+    };
     const registers = [Identifier.BATTERY_POWER_W, Identifier.TOTAL_GRID_POWER_W];
     const readPair = async () => {
       trace.queueMs = Date.now() - began;
+      if (socket === null && conn.conn === null && this.conn === conn) {
+        check();
+        await conn.connect();
+        socket = conn.conn;
+        if (!socket) throw new Error('Delivery source changed');
+      }
       trace.pairAt = Date.now();
       const pair = [];
       for (const register of registers) {
-        if (this.conn !== conn || socket !== conn.conn || socket?.destroyed) throw new Error('Delivery source changed');
+        checkSource();
         check();
         trace.phase = pair.length ? 'grid' : 'battery';
         const start = Date.now();
@@ -389,7 +406,7 @@ class MyDevice extends RCTDevice {
           trace[`${trace.phase}Ms`] = Date.now() - start;
         }
       }
-      if (socket !== conn.conn || socket?.destroyed) throw new Error('Delivery source changed');
+      checkSource();
       return pair;
     };
     const [raw, gridW] = conn._enqueueRequest && conn._queryNow
@@ -401,7 +418,7 @@ class MyDevice extends RCTDevice {
     const at = Date.now();
     if (conn !== this.conn || at < began) throw new Error('Delivery source changed');
     trace.phase = 'validate';
-    if (socket !== conn.conn || socket?.destroyed) throw new Error('Delivery source changed');
+    checkSource();
     if (!Number.isFinite(raw)) throw new Error('Invalid delivery pair');
     return {
       batteryW: -raw, gridW, at, span: at - (trace.pairAt ?? began),

@@ -163,6 +163,7 @@ function schedule(host, slot) {
       slot.lastFailure = { ...slot.trace, at: Date.now(), cause: type?.[1] || String(error?.code || 'read_error').slice(0, 32) };
       slot.trace = null;
       const transient = /^(Invalid delivery pair|Receive timed out|Max retries reached)/.test(error?.message)
+        || error?.code === 'RCT_DELIVERY_SOCKET_ROTATED'
         || error?.code === 'ETIMEDOUT';
       if (Date.now() >= slot.deadline) {
         await finish(host, slot, 'Delivery deadline');

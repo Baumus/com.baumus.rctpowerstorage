@@ -4,7 +4,8 @@
 
 jest.mock('homey', () => ({ Device: class {} }), { virtual: true });
 const Battery = require('../drivers/rct-power-storage-dc/device');
-const { Identifier } = require('../lib/rctjavalib/datagram');
+const Connection = require('../lib/rctjavalib/connection');
+const { Identifier, Command } = require('../lib/rctjavalib/datagram');
 
 test('delivery pair evicts earlier telemetry inside a single FIFO job', async function() {
   const entries = new Map();
@@ -59,5 +60,51 @@ test('weight by planned kWh including stopped attempts, not mean percentages', f
     },
   ])).toMatchObject({
     attempts: 2, percent: 25, gaps: 1, stops: 1,
+  });
+});
+
+describe('delivery using the transport FIFO', function() {
+  beforeEach(function() {
+    jest.useFakeTimers();
+  });
+  afterEach(function() {
+    jest.clearAllTimers(); jest.useRealTimers();
+  });
+
+  async function verifyTimeout(misses) {
+    const conn = new Connection('offline.invalid', 1, 0);
+    conn.connect = async () => {
+      conn.conn = {
+        destroy() {
+          this.destroyed = true;
+        },
+      };
+    };
+    await conn.connect();
+    const old = conn.conn;
+    const host = { conn, getStoreValue: () => null, ensureConnection: Battery.prototype.ensureConnection };
+    let sends = 0;
+    conn.send = async () => {
+      sends += 1;
+      if (sends <= misses) return;
+      const battery = sends <= 3;
+      const id = battery ? Identifier.BATTERY_POWER_W.id : Identifier.TOTAL_GRID_POWER_W.id;
+      conn._handleDatagram({ cmd: Command.RESPONSE, id, float32: () => (battery ? -5000 : 5200) });
+    };
+    const prior = misses === 2 ? conn.query(Identifier.BATTERY_POWER_W).catch((e) => e.code) : null;
+    const first = Battery.prototype.readDelivery.call(host).catch((e) => e);
+    await jest.advanceTimersByTimeAsync(21000);
+    if (prior) expect(await prior).toBe('RCT_RX_TIMEOUT');
+    expect(old.destroyed).toBe(true);
+    expect(await first).toMatchObject({ code: 'RCT_DELIVERY_SOCKET_ROTATED' });
+    expect(sends).toBe(2);
+    await expect(Battery.prototype.readDelivery.call(host)).resolves.toMatchObject({ batteryW: 5000, gridW: 5200 });
+    expect(sends).toBe(4);
+  }
+  test('retry after one receive timeout', async function() {
+    await verifyTimeout(1);
+  });
+  test('recover after two earlier FIFO timeouts', async function() {
+    await verifyTimeout(2);
   });
 });

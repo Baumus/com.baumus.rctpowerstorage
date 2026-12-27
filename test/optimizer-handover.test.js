@@ -1098,6 +1098,26 @@ describe('Energy Optimizer tile', function() {
     await discharge(0.1);
   });
 
+  test('socket rotation discards the partial pair and retries without a second dispatch', async function() {
+    const { conn, host, report } = await metered();
+    conn.conn = {};
+    conn._enqueueRequest = async (run) => run();
+    conn._queryNow = jest.fn(async (id) => (id !== power && id.type === 'float32' ? conn.queryFloat32(id) : conn.query(id))).mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10000));
+      conn.conn = {};
+      return -6000;
+    });
+    await jest.advanceTimersByTimeAsync(18000);
+    expect(host.delivery?.running).toBe(true);
+    expect(conn._queryNow).toHaveBeenCalledTimes(3);
+    expect(host.delivery.grid).toBe(0);
+    expect(conn.write.mock.calls).toEqual(full);
+    await jest.advanceTimersByTimeAsync(42000);
+    expect(report().unobservedMs).toBe(17000);
+    expect(report().reason).toBe('Delivery deadline');
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
   test('transient missing power recovers without dispatch or crediting the gap', async function() {
     const { conn, host, report } = await metered();
     conn.queryFloat32.mockRejectedValueOnce(new Error('Receive timed out'));
