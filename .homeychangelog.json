@@ -1,4 +1,8 @@
 {
+  "4.7.22": {
+    "en": "Retry a queued battery level check once after reconnection during charging, within the original time limit.",
+    "de": "Während der Ladung wird eine wartende Ladezustandsprüfung nach Neuverbindung einmal innerhalb der ursprünglichen Frist wiederholt."
+  },
   "4.7.21": {
     "en": "Retry paired power readings after inverter reconnection without extending the charging safety deadline.",
     "de": "Nach erneuter Verbindung zum Wechselrichter werden beide Leistungswerte neu gelesen. Die Sicherheitsfrist der Ladung bleibt unverändert."

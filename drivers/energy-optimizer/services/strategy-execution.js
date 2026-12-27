@@ -196,12 +196,30 @@ function gridTarget(host) {
   return Number(host.getSettingOrDefault('target_soc', DEFAULT_TARGET_SOC));
 }
 
-async function sampleSoc(host, battery, fresh = false) {
+async function sampleSoc(host, battery, fresh = false, activeSlot = null) {
   const sample = { started: Date.now(), fresh };
+  const epoch = host.controlEpoch;
+  const { conn, lifecycle } = battery;
+  const read = async () => {
+    try {
+      return await battery.readControlSoc(true, sample);
+    } catch (error) {
+      const now = Date.now();
+      if (error?.code !== 'RCT_SOC_ROTATED_BEFORE_READ' || !activeSlot || host.delivery !== activeSlot
+        || !activeSlot.running || !activeSlot.charge || now >= activeSlot.deadline
+        || host.controlEpoch !== epoch || host.controlStopped || host.deleted || host.releasePending
+        || battery !== host.controlledBattery || battery.deleted || battery.lifecycle !== lifecycle
+        || !conn || battery.conn !== conn || !conn.conn || conn.conn.destroyed
+        || now < sample.started || now - sample.started >= SOC_MAX_AGE_MS) throw error;
+      // Discard all towers, retaining the original timeout and age limit.
+      sample.fresh = true;
+      return battery.readControlSoc(true, sample);
+    }
+  };
   let timer;
   try {
     const value = await Promise.race([
-      battery.readControlSoc(true, sample),
+      read(),
       new Promise((resolve) => {
         timer = setTimeout(() => resolve(null), SOC_MAX_AGE_MS);
       }),
@@ -246,7 +264,7 @@ async function checkActiveSoc(host, epoch) {
   const activeMode = () => (host.delivery?.charge && host.delivery.running ? BATTERY_MODE.CHARGE : host.lastBatteryMode);
   const mode = activeMode();
   if (mode !== BATTERY_MODE.CHARGE && mode !== BATTERY_MODE.CONSTANT) return true;
-  const { value } = await sampleSoc(host, host.controlledBattery);
+  const { value } = await sampleSoc(host, host.controlledBattery, false, host.delivery);
   if (host.controlEpoch !== epoch || host.controlStopped || mode !== activeMode()) return false;
   if (value === null) {
     host.currentStrategy = null;

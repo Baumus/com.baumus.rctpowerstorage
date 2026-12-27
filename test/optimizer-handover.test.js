@@ -2,6 +2,7 @@
 
 'use strict';
 
+const { checkActiveSoc } = require('../drivers/energy-optimizer/services/strategy-execution');
 const readInputs = require('../drivers/energy-optimizer/services/decision-inputs');
 
 jest.mock('homey', () => ({
@@ -1096,6 +1097,52 @@ describe('Energy Optimizer tile', function() {
 
   test('reduced discharge then recovery', async function() {
     await discharge(0.1);
+  });
+
+  async function queuedSoc(delay, fraction) {
+    const { host, conn } = await metered();
+    conn.conn = { destroyed: false };
+    let rotate = true;
+    let firstSoc = true;
+    conn._enqueueRequest = async (run) => {
+      if (rotate) {
+        rotate = false;
+        conn.conn.destroyed = true;
+        conn.conn = { destroyed: false };
+      }
+      return run();
+    };
+    conn._queryNow = jest.fn(async (id) => {
+      if (id !== Identifier.BATTERY_TOWER_1_SOC) {
+        return id !== power && id.type === 'float32' ? conn.queryFloat32(id) : conn.query(id);
+      }
+      if (firstSoc) {
+        firstSoc = false;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+      return fraction;
+    });
+    const check = checkActiveSoc(host, host.controlEpoch);
+    await jest.advanceTimersByTimeAsync(delay + 1);
+    await check;
+    return { host, conn };
+  }
+
+  test('active SoC queued behind reconnect reads fresh on the replacement stream', async function() {
+    const { host, conn } = await queuedSoc(200, 0.5);
+    expect(host.delivery?.running).toBe(true);
+    expect(conn._queryNow).toHaveBeenCalledWith(Identifier.BATTERY_TOWER_1_SOC);
+    expect(conn.write.mock.calls).toEqual(full);
+  });
+
+  test('active SoC retry cannot extend timeout', async function() {
+    const { conn } = await queuedSoc(10001, 0.5);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
+  test('active SoC retry cannot ignore a high reading', async function() {
+    const high = await queuedSoc(100, 0.99);
+    expect(high.conn.write.mock.calls).toEqual([...full, ...normal]);
   });
 
   test('socket rotation discards the partial pair and retries without a second dispatch', async function() {
