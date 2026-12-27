@@ -1099,6 +1099,31 @@ describe('Energy Optimizer tile', function() {
     await discharge(0.1);
   });
 
+  test('pending handback preserves a running charge exactly once without redispatch', async function() {
+    const { host, conn } = await metered();
+    const slot = host.delivery;
+    const release = host.releaseOverride.bind(host);
+    host.releaseOverride = async () => {
+      require('../drivers/energy-optimizer/services/slot-delivery').stop(host);
+      host.releasePending = true;
+    };
+    const soc = slot.battery.readControlSoc;
+    slot.battery.readControlSoc = async () => null;
+    await checkActiveSoc(host, host.controlEpoch);
+    expect(host.releasePending).toBe(true);
+    expect(host.delivery).toBeNull();
+    expect(host.recentGridAttempts).toHaveLength(1);
+    expect(host.recentGridAttempts[0]).toMatchObject({
+      start: slot.start, reason: 'Unknown SoC', estimatedGridKWh: slot.grid,
+    });
+    expect(conn.write.mock.calls).toEqual(full);
+    slot.battery.readControlSoc = soc;
+    host.releaseOverride = release;
+    await checkActiveSoc(host, host.controlEpoch);
+    expect(host.recentGridAttempts).toHaveLength(1);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
   async function queuedSoc(delay, fraction) {
     const { host, conn } = await metered();
     conn.conn = { destroyed: false };

@@ -40,14 +40,14 @@ function account(slot, sample) {
 }
 
 // A completed early handback already released the override and stopped sampling.
-async function settle(host, slot, reason, released = false) {
+function record(host, slot, reason) {
   // Cover the final fraction by holding only the last recent pair.
   if (reason === 'Delivery deadline' && !slot.gap && slot.last && slot.deadline > slot.at
     && slot.deadline - slot.at <= SAMPLE_MS) {
     account(slot, { ...slot.last, at: slot.deadline });
   }
   const {
-    battery, epoch, charge, budget, demand, grid, out, at, start,
+    epoch, charge, budget, demand, grid, out, at, start,
   } = slot;
   const current = () => epoch === host.controlEpoch && !host.controlStopped && !host.deleted;
   if (!current()) return;
@@ -79,6 +79,13 @@ async function settle(host, slot, reason, released = false) {
       measured: Boolean(slot.measured), lastPair: slot.last || null,
     }];
   }
+  return true;
+}
+
+async function settle(host, slot, reason, released = false) {
+  if (!record(host, slot, reason)) return;
+  const { battery, epoch, charge, budget, demand, grid, out, at } = slot;
+  const current = () => epoch === host.controlEpoch && !host.controlStopped && !host.deleted;
   if (charge && !released) await slot.handback(host, epoch, reason);
   if (current() && charge && slot.running && !slot.measured) evidence.warn(host, slot);
   if (!current() || host.releasePending) return;
@@ -254,5 +261,5 @@ async function prepare(host, battery, decision, epoch, handback) {
 }
 
 module.exports = {
-  prepare, stop, settle, windowFor,
+  prepare, stop, record, settle, windowFor,
 };

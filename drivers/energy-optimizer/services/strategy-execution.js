@@ -243,10 +243,19 @@ async function handback(host, epoch, reason) {
   const interrupted = host.delivery;
   await host.releaseOverride(true);
   if (host.controlStopped || host.controlEpoch !== epoch) return false;
+  const pendingCharge = host.releasePending && interrupted?.running && interrupted.charge;
+  // releaseOverride detached the slot. A later reconciliation cannot recover it.
+  if (pendingCharge) {
+    try {
+      delivery.record(host, interrupted, reason);
+    } catch (error) {
+      host.error('Pending handback accounting failed', error);
+    }
+  }
   const releasedStatus = reason === 'Meter unavailable' ? 'status.grid_meter_stop' : 'status.battery_use_enabled';
   const key = host.releasePending ? 'status.release_pending' : releasedStatus;
   await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__(key));
-  if (host.releasePending || host.controlStopped || host.controlEpoch !== epoch || host.delivery?.running) return false;
+  if (pendingCharge || host.releasePending || host.controlStopped || host.controlEpoch !== epoch || host.delivery?.running) return false;
   host.lastBatteryMode = BATTERY_MODE.NORMAL;
   host.updateLiveEnergyState?.({ decisionMode: BATTERY_MODE.NORMAL, decisionReason: reason });
   if (interrupted?.running && interrupted.charge) {

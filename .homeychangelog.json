@@ -1,4 +1,8 @@
 {
+  "4.7.23": {
+    "en": "Keep the charge record when the inverter needs a second confirmation of control handback.",
+    "de": "Der Ladeversuch bleibt in der Bilanz, wenn die Rückgabe an den Wechselrichter erst später bestätigt wird."
+  },
   "4.7.22": {
     "en": "Retry a queued battery level check once after reconnection during charging, within the original time limit.",
     "de": "Während der Ladung wird eine wartende Ladezustandsprüfung nach Neuverbindung einmal innerhalb der ursprünglichen Frist wiederholt."
