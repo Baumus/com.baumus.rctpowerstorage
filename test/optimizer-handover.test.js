@@ -1124,6 +1124,29 @@ describe('Energy Optimizer tile', function() {
     expect(conn.write.mock.calls).toEqual([...full, ...normal]);
   });
 
+  test('measured charge survives a failed handback readback and reconciliation exactly once', async function() {
+    const { host, conn, battery } = await metered();
+    await jest.advanceTimersByTimeAsync(30000);
+    const slot = host.delivery;
+    expect(slot.grid).toBeCloseTo(0.05, 9);
+    conn.query.mockResolvedValueOnce('External').mockResolvedValueOnce(-6000)
+      .mockResolvedValueOnce(1).mockResolvedValueOnce('External');
+    jest.spyOn(battery, 'readControlSoc').mockResolvedValueOnce(null);
+    await checkActiveSoc(host, host.controlEpoch);
+    expect(host.releasePending).toBe(true);
+    expect(host.delivery).toBeNull();
+    expect(host.recentGridAttempts).toHaveLength(1);
+    expect(host.recentGridAttempts[0]).toMatchObject({
+      start: slot.start, reason: 'Unknown SoC', measured: true, estimatedGridKWh: slot.grid,
+    });
+    battery.conn = conn;
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(host.releasePending).toBe(false);
+    expect(host.recentGridAttempts).toHaveLength(1);
+    expect(host.recentGridAttempts[0].estimatedGridKWh).toBeCloseTo(0.05, 9);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
   async function queuedSoc(delay, fraction) {
     const { host, conn } = await metered();
     conn.conn = { destroyed: false };
