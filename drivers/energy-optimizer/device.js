@@ -872,9 +872,21 @@ class EnergyOptimizerDevice extends RCTDevice {
       await this.invalidPlan(epoch);
       return;
     }
+    const releaseAndRecord = async (reason) => {
+      // Start the protective release first; it synchronously detaches the slot.
+      const release = this.releaseOverride(true);
+      if (active?.charge && active.running) {
+        try {
+          delivery.record(this, active, reason);
+        } catch (error) {
+          this.error('Reconciliation accounting failed', error);
+        }
+      }
+      await release;
+    };
     if (value <= reserve.CUTOFF || (mode === 'CHARGE' && (!strategyExecutionService.belowGridTarget(this, value)
       || (active?.reserve && value >= policy.floor(this))))) {
-      await this.releaseOverride(true);
+      await releaseAndRecord('Reconcile SoC boundary');
       return;
     }
     const surplus = mode !== 'CHARGE' && reserve.solarSurplus(this, inputs);
@@ -889,7 +901,7 @@ class EnergyOptimizerDevice extends RCTDevice {
       && active.battery === battery && active.grid < active.budget
       && battery.getSetting('max_grid_charge_power') >= active.watts);
     if (!withinBudget()) {
-      await this.releaseOverride(true);
+      await releaseAndRecord('Reconcile delivery limit');
       return;
     }
     if (active?.charge && active.gap) return;

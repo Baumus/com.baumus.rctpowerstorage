@@ -1099,6 +1099,67 @@ describe('Energy Optimizer tile', function() {
     await discharge(0.1);
   });
 
+  test('reconcile target stop retains measured grid charge exactly once', async function() {
+    jest.setSystemTime(new Date('2025-01-15T17:00:00Z'));
+    const { host, battery, conn } = await metered();
+    await jest.advanceTimersByTimeAsync(30000);
+    const slot = host.delivery;
+    expect(slot.grid).toBeGreaterThan(0);
+    expect(await checkActiveSoc(host, host.controlEpoch)).toBe(true);
+    battery.readControlSoc = async () => 100;
+    await host.reconcileSlot(host.controlEpoch, slot.start);
+    expect(host.delivery).toBeNull();
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    expect(host.recentGridAttempts).toHaveLength(1);
+    expect(host.recentGridAttempts[0]).toMatchObject({ start: slot.start, estimatedGridKWh: slot.grid });
+  });
+
+  test('reconcile limit records once even when switched off during release', async function() {
+    jest.setSystemTime(new Date('2025-01-15T17:00:00Z'));
+    const { host, toggle, conn } = await metered();
+    await jest.advanceTimersByTimeAsync(30000);
+    const slot = host.delivery;
+    slot.budget = slot.grid;
+    const gate = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    const clear = host.clearOverride.bind(host);
+    jest.spyOn(host, 'clearOverride').mockImplementationOnce(async (...args) => {
+      entered.resolve();
+      await gate.promise;
+      return clear(...args);
+    });
+    const running = host.reconcileSlot(host.controlEpoch, slot.start);
+    await entered.promise;
+    expect(host.delivery).toBeNull();
+    const off = toggle(false);
+    gate.resolve();
+    await Promise.all([running, off]);
+    await jest.advanceTimersByTimeAsync(60000);
+    expect(host.recentGridAttempts).toHaveLength(1);
+    expect(host.recentGridAttempts[0]).toMatchObject({
+      start: slot.start, reason: 'Reconcile delivery limit', estimatedGridKWh: slot.grid,
+    });
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
+  test('accounting failure does not prevent protective reconcile release', async function() {
+    jest.setSystemTime(new Date('2025-01-15T17:00:00Z'));
+    const { host, conn, battery } = await metered();
+    await jest.advanceTimersByTimeAsync(30000);
+    battery.readControlSoc = async () => 100;
+    const failure = new Error('accounting unavailable');
+    const record = jest.spyOn(require('../drivers/energy-optimizer/services/slot-delivery'), 'record')
+      .mockImplementationOnce(() => { throw failure; });
+    try {
+      await host.reconcileSlot(host.controlEpoch, host.delivery.start);
+      expect(host.error).toHaveBeenCalledWith('Reconciliation accounting failed', failure);
+      expect(host.delivery).toBeNull();
+      expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    } finally {
+      record.mockRestore();
+    }
+  });
+
   test('pending handback preserves a running charge exactly once without redispatch', async function() {
     const { host, conn } = await metered();
     const slot = host.delivery;

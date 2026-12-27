@@ -1,4 +1,8 @@
 {
+  "4.7.24": {
+    "en": "Keep measured grid charging in the balance when a follow-up check stops charging at a battery or delivery limit.",
+    "de": "Gemessene Netzladung bleibt in der Bilanz, wenn eine erneute Prüfung die Ladung an einer Batterie- oder Liefergrenze beendet."
+  },
   "4.7.23": {
     "en": "Keep the charge record when the inverter needs a second confirmation of control handback.",
     "de": "Der Ladeversuch bleibt in der Bilanz, wenn die Rückgabe an den Wechselrichter erst später bestätigt wird."
