@@ -459,7 +459,7 @@ class MyDevice extends RCTDevice {
     const { conn, lifecycle } = this;
     const socket = conn.conn;
     const read = async (register) => {
-      const { value, started } = await towerSoc(this, register, { fresh: !sample || sample.fresh });
+      const { value, started } = await towerSoc(this, register, { fresh: !sample || sample.fresh, sample });
       if (this.deleted || this.lifecycle !== lifecycle || this.conn !== conn || conn.conn !== socket
         || socket?.destroyed) throw new Error('Battery source changed');
       if (sample) sample.started = Math.min(sample.started, started);

@@ -1,4 +1,8 @@
 {
+  "4.7.25": {
+    "en": "Retry a timed-out charge level read during grid charging within the existing safety deadline.",
+    "de": "Bei Netzladung wird der Ladestand nach einem Timeout innerhalb der bestehenden Schutzfrist erneut abgefragt."
+  },
   "4.7.24": {
     "en": "Keep measured grid charging in the balance when a follow-up check stops charging at a battery or delivery limit.",
     "de": "Gemessene Netzladung bleibt in der Bilanz, wenn eine erneute Prüfung die Ladung an einer Batterie- oder Liefergrenze beendet."

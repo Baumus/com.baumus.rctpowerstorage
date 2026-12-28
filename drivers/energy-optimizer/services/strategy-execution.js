@@ -198,6 +198,10 @@ function gridTarget(host) {
 
 async function sampleSoc(host, battery, fresh = false, activeSlot = null) {
   const sample = { started: Date.now(), fresh };
+  if (activeSlot?.running && activeSlot.charge) {
+    sample.fresh = true;
+    sample.until = Math.min(activeSlot.deadline, sample.started + SOC_MAX_AGE_MS);
+  }
   const epoch = host.controlEpoch;
   const { conn, lifecycle } = battery;
   const read = async () => {
@@ -205,13 +209,15 @@ async function sampleSoc(host, battery, fresh = false, activeSlot = null) {
       return await battery.readControlSoc(true, sample);
     } catch (error) {
       const now = Date.now();
-      if (error?.code !== 'RCT_SOC_ROTATED_BEFORE_READ' || !activeSlot || host.delivery !== activeSlot
+      if (!['RCT_SOC_ROTATED_BEFORE_READ', 'RCT_SOC_RX_RECONNECTED'].includes(error?.code)
+        || !activeSlot || host.delivery !== activeSlot
         || !activeSlot.running || !activeSlot.charge || now >= activeSlot.deadline
         || host.controlEpoch !== epoch || host.controlStopped || host.deleted || host.releasePending
         || battery !== host.controlledBattery || battery.deleted || battery.lifecycle !== lifecycle
         || !conn || battery.conn !== conn || !conn.conn || conn.conn.destroyed
         || now < sample.started || now - sample.started >= SOC_MAX_AGE_MS) throw error;
       // Discard all towers, retaining the original timeout and age limit.
+      sample.retry = true;
       sample.fresh = true;
       return battery.readControlSoc(true, sample);
     }

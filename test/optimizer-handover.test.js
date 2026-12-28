@@ -1211,6 +1211,46 @@ describe('Energy Optimizer tile', function() {
     expect(conn.write.mock.calls).toEqual([...full, ...normal]);
   });
 
+  async function activeTowerTimeout(fraction) {
+    const { host, conn, battery } = await metered();
+    const wire = new Connection('offline.invalid', 1, 0);
+    wire.connect = async () => {
+      wire.conn = {
+        destroy() {
+          this.destroyed = true;
+        },
+      };
+    };
+    await wire.connect();
+    const original = wire.conn;
+    let sends = 0;
+    wire.send = async () => {
+      sends += 1;
+      if (sends === 1 || fraction === null) return;
+      wire._handleDatagram({ cmd: Command.RESPONSE, id: Identifier.BATTERY_TOWER_1_SOC.id, float32: () => fraction });
+    };
+    const source = { conn: wire, ensureConnection: async () => true, _controlTowerCount: 1 };
+    Object.defineProperty(conn, 'conn', { get: () => wire.conn });
+    const priorRead = battery.readControlSoc.bind(battery);
+    battery.readControlSoc = (...args) => (args[1] ? Battery.prototype.readControlSoc.apply(source, args) : priorRead(...args));
+    const check = checkActiveSoc(host, host.controlEpoch);
+    await jest.advanceTimersByTimeAsync(10001);
+    await check;
+    expect(original.destroyed).toBe(true);
+    expect(sends).toBe(2);
+    expect(conn.write.mock.calls).toEqual(fraction === 0.5 ? full : [...full, ...normal]);
+  }
+
+  test('active tower timeout recovers on a fresh socket', async function() {
+    await activeTowerTimeout(0.5);
+  });
+  test('active tower timeout cannot mask a high reading', async function() {
+    await activeTowerTimeout(0.99);
+  });
+  test('active tower timeout twice releases at the original deadline', async function() {
+    await activeTowerTimeout(null);
+  });
+
   async function queuedSoc(delay, fraction) {
     const { host, conn } = await metered();
     conn.conn = { destroyed: false };
