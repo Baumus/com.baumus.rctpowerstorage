@@ -1,4 +1,8 @@
 {
+  "4.7.26": {
+    "en": "Keep measured grid charging in the energy balance when the charging plan becomes invalid.",
+    "de": "Bereits gemessene Netzladung bleibt in der Energiebilanz, wenn der Ladeplan ungültig wird."
+  },
   "4.7.25": {
     "en": "Retry a timed-out charge level read during grid charging within the existing safety deadline.",
     "de": "Bei Netzladung wird der Ladestand nach einem Timeout innerhalb der bestehenden Schutzfrist erneut abgefragt."

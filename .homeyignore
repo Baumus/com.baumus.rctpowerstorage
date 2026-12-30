@@ -30,3 +30,8 @@ node_modules/
 
 # Solver benchmarks are not runtime inputs
 lib/javascript-lp-solver/test/
+
+# Contributor guidance
+AGENTS.md
+SECURITY.md
+CONTRIBUTING.md
