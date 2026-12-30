@@ -23,7 +23,7 @@ const { optimizeStrategyWithLp } = require('../drivers/energy-optimizer/plan-wor
 const Optimizer = require('../drivers/energy-optimizer/device');
 const towerSoc = require('../lib/tower-soc');
 const Battery = require('../drivers/rct-power-storage-dc/device');
-const { Identifier, SOCStrategy } = require('../lib/rctjavalib/datagram');
+const { Identifier, SOCStrategy, BatteryStatus } = require('../lib/rctjavalib/datagram');
 
 const Connection = require('../lib/rctjavalib/connection');
 const Parser = require('../lib/rctjavalib/parse');
@@ -1185,7 +1185,7 @@ describe('Energy Optimizer tile', function() {
     const slot = host.delivery;
     const release = host.releaseOverride.bind(host);
     host.releaseOverride = async () => {
-      require('../drivers/energy-optimizer/services/slot-delivery').stop(host);
+      slotDelivery.stop(host);
       host.releasePending = true;
     };
     const soc = slot.battery.readControlSoc;
@@ -2240,7 +2240,9 @@ describe('Energy Optimizer tile', function() {
 
 test.each(['owner-store', 'optimizer-warning', 'override-store', 'battery-warning'])(
   'confirmed release survives %s without another release after polling or reboot', async (stage) => {
-    const { boot, battery, values, conn } = fixture();
+    const {
+      boot, battery, values, conn,
+    } = fixture();
     const { host } = await boot();
     for (const [reg, value] of charge) values.set(reg, value);
     await host.setStoreValue('controlled_battery', 'battery');
@@ -2266,7 +2268,7 @@ test.each(['owner-store', 'optimizer-warning', 'override-store', 'battery-warnin
   },
 );
 
-test('slow startup stays single-flight and a cancelled start cannot regain control', async () => {
+test('slow startup stays single-flight and a cancelled start cannot regain control', async function() {
   jest.useFakeTimers();
   const { boot, conn } = fixture();
   const { host } = await boot();
@@ -2295,13 +2297,12 @@ test.each([8, 1024])('calibration %i pauses handback until a normal status', asy
     const { host, caps } = await boot();
     host.controlledId = 'battery';
     for (const [reg, value] of charge) values.set(reg, value);
-    const { BatteryStatus } = require('../lib/rctjavalib/datagram');
     const write = jest.spyOn(conn, 'writeMode').mockRejectedValueOnce(Object.assign(
-      new Error('Current status: ' + BatteryStatus.decode(code)),
+      new Error(`Current status: ${BatteryStatus.decode(code)}`),
       { code: 'BATTERY_NOT_NORMAL', modeResult: { outcome: 'blocked', verified: 0 } },
     ));
     await host.releaseOverride(true);
-    expect(caps.optimizer_status).toBe('status.battery_' + code);
+    expect(caps.optimizer_status).toBe(`status.battery_${code}`);
     await host.updateDeviceData();
     for (const value of [8, 1024, 2048, null]) {
       jest.advanceTimersByTime(60000);

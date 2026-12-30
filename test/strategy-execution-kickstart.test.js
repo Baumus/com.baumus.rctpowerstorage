@@ -148,13 +148,15 @@ describe('strategy-execution PV kickstart', function() {
     };
   }
 
-  it('releases a reserve lock within the slot and protects again when PV fades', async () => {
+  it('releases a reserve lock within the slot and protects again when PV fades', async function() {
     const { host, battery } = slotDispatch();
     const slot = Math.floor(Date.now() / 900000) * 900000;
     host.lastOptimizationSlot = slot;
     host.lastBatteryMode = 'CONSTANT';
     battery.readControlSoc = async () => 10;
-    const inputs = { battery, current: () => true, grid: -386, solar: 813, chargeW: -5 };
+    const inputs = {
+      battery, current: () => true, grid: -386, solar: 813, chargeW: -5,
+    };
     host.decisionInputs.mockResolvedValue(inputs);
     await host.reconcileSlot(1, slot);
     expect(battery.enableDefaultOperatingMode).toHaveBeenCalledTimes(1);

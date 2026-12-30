@@ -31,8 +31,11 @@ test('missing capacity, invalid target and duplicate attempts do not start a ref
 });
 
 const { solarSurplus } = require('../drivers/energy-optimizer/services/reserve');
+
 const host = { getSettingOrDefault: (key, fallback) => fallback };
-const live = { battery: {}, current: () => true, solar: 813, grid: -386, chargeW: -5 };
+const live = {
+  battery: {}, current: () => true, solar: 813, grid: -386, chargeW: -5,
+};
 
 test.each([
   [{}, true], [{ grid: 0, chargeW: 380 }, true], [{ grid: 0 }, false],
