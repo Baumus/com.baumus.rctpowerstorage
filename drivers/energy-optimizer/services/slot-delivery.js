@@ -50,7 +50,7 @@ function record(host, slot, reason) {
     epoch, charge, budget, demand, grid, out, at, start,
   } = slot;
   const current = () => epoch === host.controlEpoch && !host.controlStopped && !host.deleted;
-  if (!current()) return;
+  if (!current()) return undefined;
   const report = {
     reason,
     start,
@@ -75,8 +75,12 @@ function record(host, slot, reason) {
   host.log('Slot delivery', report);
   if (charge && slot.running) {
     host.recentGridAttempts = [...(host.recentGridAttempts || []).slice(-95), {
-      ...report, reserve: Boolean(slot.reserve), watts: slot.watts, deadline: slot.deadline,
-      measured: Boolean(slot.measured), lastPair: slot.last || null,
+      ...report,
+      reserve: Boolean(slot.reserve),
+      watts: slot.watts,
+      deadline: slot.deadline,
+      measured: Boolean(slot.measured),
+      lastPair: slot.last || null,
     }];
   }
   return true;
@@ -84,7 +88,9 @@ function record(host, slot, reason) {
 
 async function settle(host, slot, reason, released = false) {
   if (!record(host, slot, reason)) return;
-  const { battery, epoch, charge, budget, demand, grid, out, at } = slot;
+  const {
+    battery, epoch, charge, budget, demand, grid, out, at,
+  } = slot;
   const current = () => epoch === host.controlEpoch && !host.controlStopped && !host.deleted;
   if (charge && !released) await slot.handback(host, epoch, reason);
   if (current() && charge && slot.running && !slot.measured) evidence.warn(host, slot);

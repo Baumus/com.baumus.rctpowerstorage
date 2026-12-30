@@ -415,7 +415,9 @@ function measuredBattery(host) {
   const targetSoc = (host.getSetting?.('target_soc') ?? 85) / 100;
   const reserve = policy.floor(host);
   return {
-    targetSoc, reserve, refill: reserve - 1,
+    targetSoc,
+    reserve,
+    refill: reserve - 1,
     ...(reading || {}),
     availableCapacityToTarget: reading
       ? Math.max(0, targetSoc * reading.batteryCapacity - reading.storedKWh) : null,

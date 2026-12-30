@@ -148,7 +148,7 @@ function apply(device, operation, control) {
           try {
             await action();
           } catch (error) {
-            device.error('Confirmed release: ' + stage, error);
+            device.error(`Confirmed release: ${stage}`, error);
             control.localFailure?.(stage);
           }
         };

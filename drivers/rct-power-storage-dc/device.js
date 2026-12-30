@@ -191,7 +191,9 @@ class MyDevice extends RCTDevice {
       if (this.powerPoll !== poll || this.deleted) return;
       this._batteryTowerCount = snapshot.count;
       [this._tower1CapacityKWh, this._tower2CapacityKWh] = snapshot.capacities;
-      this.displayReading = { snapshot, connection, lifecycle: this.lifecycle, socket: connection.conn };
+      this.displayReading = {
+        snapshot, connection, lifecycle: this.lifecycle, socket: connection.conn,
+      };
       await this.setCapMeasureBattery(snapshot.percent);
       if (this.powerPoll !== poll) return;
 
@@ -445,7 +447,9 @@ class MyDevice extends RCTDevice {
     const age = Date.now() - measuredAt;
     const limit = 1000 * (Number(this.getSetting('polling_interval')) || 60) + 10000;
     if (!(age >= 0 && age <= limit && total > 0 && stored >= 0 && stored <= total)) return null;
-    return { measuredAt, currentSoc: stored / total, storedKWh: stored, batteryCapacity: total };
+    return {
+      measuredAt, currentSoc: stored / total, storedKWh: stored, batteryCapacity: total,
+    };
   }
 
   setControlTowers(capacities) {

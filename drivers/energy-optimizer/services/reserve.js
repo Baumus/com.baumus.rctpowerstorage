@@ -26,7 +26,9 @@ function protect(decision, soc, capacity, target, attempted, floor = FLOOR, surp
     };
   }
   if (surplus && decision.mode !== 'CHARGE') {
-    return { intervalIndex, mode: 'NORMAL', reserve: true, reason: 'Reserve: measured PV surplus' };
+    return {
+      intervalIndex, mode: 'NORMAL', reserve: true, reason: 'Reserve: measured PV surplus',
+    };
   }
   if (!attempted && canGridCharge(soc, target)) {
     if (decision.mode === 'CHARGE' && decision.plannedGridEnergyKWh > 0) return decision;
