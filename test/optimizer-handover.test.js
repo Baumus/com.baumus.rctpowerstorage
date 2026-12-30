@@ -1100,6 +1100,23 @@ describe('Energy Optimizer tile', function() {
     await discharge(0.1);
   });
 
+  test('invalid plan retains measured charge exactly once without delaying release', async function() {
+    jest.setSystemTime(new Date('2025-01-15T17:00:00Z'));
+    const { host, conn } = await metered();
+    await jest.advanceTimersByTimeAsync(30000);
+    const slot = host.delivery;
+    expect(slot.grid).toBeGreaterThan(0);
+    const releasing = host.invalidPlan(host.controlEpoch);
+    expect(host.delivery).toBeNull();
+    await releasing;
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    await host.invalidPlan(host.controlEpoch);
+    expect(host.recentGridAttempts || []).toHaveLength(1);
+    expect(host.recentGridAttempts[0]).toMatchObject({
+      start: slot.start, estimatedGridKWh: slot.grid, reason: 'Invalid plan',
+    });
+  });
+
   test('reconcile target stop retains measured grid charge exactly once', async function() {
     jest.setSystemTime(new Date('2025-01-15T17:00:00Z'));
     const { host, battery, conn } = await metered();

@@ -741,7 +741,17 @@ class EnergyOptimizerDevice extends RCTDevice {
     if (epoch !== this.controlEpoch || this.controlStopped) return false;
     this._lastStrategyInputHash = null;
     if (!this.currentStrategy?.invalid) this.currentStrategy = null;
-    await this.releaseOverride(true);
+    const interrupted = this.delivery;
+    // Release first: this detaches the slot synchronously, even if handback is pending.
+    const release = this.releaseOverride(true);
+    if (interrupted?.charge && interrupted.running) {
+      try {
+        delivery.record(this, interrupted, 'Invalid plan');
+      } catch (error) {
+        this.error('Invalid plan accounting failed', error);
+      }
+    }
+    await release;
     if (epoch === this.controlEpoch) {
       const coverage = tibberPrices.coverage(this);
       const missing = coverage?.complete === false;
