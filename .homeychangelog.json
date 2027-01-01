@@ -1,4 +1,8 @@
 {
+  "4.7.28": {
+    "en": "Restore reserve protection after returning control to the inverter without repeating a charging decision.",
+    "de": "Der Optimierer stellt nach der Rückgabe an den Wechselrichter den Reserveschutz wieder her, ohne eine Ladeentscheidung zu wiederholen."
+  },
   "4.7.26": {
     "en": "Keep measured grid charging in the energy balance when the charging plan becomes invalid.",
     "de": "Bereits gemessene Netzladung bleibt in der Energiebilanz, wenn der Ladeplan ungültig wird."
