@@ -319,5 +319,9 @@
   "4.7.19": {
     "de": "Nach Empfangszeitüberschreitungen die Verbindung wechseln, Wiederholungen begrenzen und Wartezeiten erfassen.",
     "en": "Isolate timed-out connections, limit repeated receive timeouts and record communication delays."
+  },
+  "4.7.27": {
+    "en": "Restore reserve protection after returning control to the inverter without repeating a charging decision.",
+    "de": "Der Optimierer stellt nach der Rückgabe an den Wechselrichter den Reserveschutz wieder her, ohne eine Ladeentscheidung zu wiederholen."
   }
 }
