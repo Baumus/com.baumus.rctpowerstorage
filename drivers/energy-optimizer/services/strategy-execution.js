@@ -385,7 +385,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
   if (currentSocPercent === null || (inputs?.battery && !inputs.current())) {
     if (inputs) {
       host.currentStrategy = null;
-      host.lastOptimizationSlot = null;
+      if (!inputs.reserveOnly) host.lastOptimizationSlot = null;
     }
     const released = await handback(host, epoch, 'Unknown SoC');
     return !inputs && released;

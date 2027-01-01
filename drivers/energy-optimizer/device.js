@@ -814,8 +814,10 @@ class EnergyOptimizerDevice extends RCTDevice {
   }
 
   async recoverReservedSlot(epoch, slot) {
+    const prior = this.currentStrategy;
     const current = () => epoch === this.controlEpoch && !this.controlStopped && !this.deleted
-      && !this.currentStrategy && !this.controlledId && !this.delivery?.running
+      && prior === this.currentStrategy && !prior?.invalid && !prior?.previewOnly
+      && !this.startingControl && !this.controlledId && !this.delivery?.running
       && !this.ownerRelease && !this.releasePending && !this.pendingSettings
       && this.lastOptimizationSlot === slot && slotStart(Date.now()) === slot
       && this.getCapabilityValue('onoff') && tibberPrices.coverage(this)?.complete && !this.priceSession.degraded;
@@ -836,6 +838,12 @@ class EnergyOptimizerDevice extends RCTDevice {
       && inputs.battery && inputs.battery === this.getDeviceById('rct-power-storage-dc', this.getSetting('battery_device_id'))
       && inputs.soc > reserve.CUTOFF && inputs.soc <= policy.floor(this) && (refill() || draining)
       && Number.isFinite(inputs.capacity) && inputs.capacity > 0;
+    // A handback clears the mode but may leave a valid plan. Only
+    // restore reserve protection; never repeat the economic decision.
+    if (prior) {
+      if (eligible()) await this.executeOptimizationStrategy(slot, { ...inputs, reserveOnly: true });
+      return;
+    }
     if (eligible()) {
       await this.calculateOptimalStrategy({ force: true, measuredSoc: inputs.soc, measuredCapacity: inputs.capacity });
       if (epoch !== this.controlEpoch || this.controlStopped || this.deleted) return;
@@ -1024,7 +1032,7 @@ class EnergyOptimizerDevice extends RCTDevice {
           }
         }
       } else if (this.lastOptimizationSlot === slot && (!wasControlled || this.controlledId)) {
-        if (!this.currentStrategy && !this.controlledId && !this.delivery?.running && prices?.complete) {
+        if ((!this.currentStrategy || !this.lastBatteryMode) && !this.controlledId && !this.delivery?.running && prices?.complete) {
           await this.recoverReservedSlot(epoch, slot);
         } else {
           await this.reconcileSlot(epoch, slot);
