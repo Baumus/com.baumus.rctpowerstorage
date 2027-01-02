@@ -142,6 +142,28 @@ function apply(device, operation, control) {
           || guard.result !== 'matched') {
           await device.setStoreValue(KEY, { owner, expected: guard.target });
         }
+      } else if (control.release) {
+        // The register result is final. Local housekeeping must not authorize another write.
+        const clean = async (stage, action) => {
+          try {
+            await action();
+          } catch (error) {
+            device.error(`Confirmed release: ${stage}`, error);
+            control.localFailure?.(stage);
+          }
+        };
+        if (previous || device.getStoreValue(KEY)) {
+          await clean('override-store', () => device.unsetStoreValue(KEY));
+        }
+        await clean('journal', () => journal(device, guard, guard.result));
+        if (previous?.uncertain || guard.result === 'verified' || device.modeWarning) {
+          device.modeWarning = true;
+          await clean('battery-warning', async () => {
+            await device.unsetWarning();
+            device.modeWarning = false;
+          });
+        }
+        return true;
       } else if (device.getStoreValue(KEY)) {
         await device.unsetStoreValue(KEY);
       }
@@ -170,9 +192,9 @@ function apply(device, operation, control) {
   });
 }
 
-async function release(device, owner, allowWrite, alive = () => true) {
+async function release(device, owner, allowWrite, alive = () => true, localFailure) {
   const confirmed = await apply(device, (guard) => device.writeDefaultMode(guard), {
-    owner, override: false, current: () => allowWrite() && alive(),
+    owner, override: false, release: true, localFailure, current: () => allowWrite() && alive(),
   });
   if (!confirmed) throw new Error('Release interrupted');
 }

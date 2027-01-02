@@ -28,6 +28,9 @@ node_modules/
 # Build artifacts
 .homeybuild/
 
+# Solver benchmarks are not runtime inputs
+lib/javascript-lp-solver/test/
+
 # Contributor guidance
 AGENTS.md
 SECURITY.md

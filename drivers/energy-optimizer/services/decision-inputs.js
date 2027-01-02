@@ -67,11 +67,13 @@ async function readDecisionInputs(host) {
       const pv = await source('solar-panel', 'solar_device_id');
       solar = await pv(Identifier.SOLAR_GEN_A_POWER_W) + await pv(Identifier.SOLAR_GEN_B_POWER_W);
     }
+    // RCT positive = discharge. Use the same freshness guard as grid and PV.
+    const chargeW = Number.isFinite(grid) ? -await read(Identifier.BATTERY_POWER_W) : null;
     if (!current()) throw new Error('Expired decision inputs');
     const { device: battery } = sources[0];
     battery.setControlTowers(towers);
     return {
-      battery, current, grid, solar, capacity, soc: Number((100 * (stored / capacity)).toFixed(4)),
+      battery, current, grid, solar, chargeW, capacity, soc: Number((100 * (stored / capacity)).toFixed(4)),
     };
   }
 

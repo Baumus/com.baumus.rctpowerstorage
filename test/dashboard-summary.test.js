@@ -26,6 +26,18 @@ function createHost(overrides = {}) {
 }
 
 describe('dashboard summary service', function() {
+  it('reports a meter stop only during the affected holding quarter', function() {
+    const start = Date.parse('2026-04-29T10:00:00Z');
+    const host = createHost({
+      lastBatteryMode: BATTERY_MODE.CONSTANT,
+      _dashboardSummaryNow: new Date(start + 180000),
+      recentGridAttempts: [{ start, reason: 'Meter unavailable' }],
+    });
+    expect(buildDashboardSummary(host).currentReason).toBe(de.status.grid_meter_stop);
+    host._dashboardSummaryNow = new Date(start + 900000);
+    expect(buildDashboardSummary(host).currentReason).not.toBe(de.status.grid_meter_stop);
+  });
+
   it('summarizes an active cheap charging window', function() {
     const host = createHost({
       lastBatteryMode: BATTERY_MODE.CHARGE,
@@ -287,4 +299,19 @@ describe('dashboard summary service', function() {
 it('distinguishes a failed solve from an uneconomic window', function() {
   const summary = buildDashboardSummary(createHost(), { invalid: true, chargeIntervals: [], dischargeIntervals: [] });
   expect(summary.currentReason).toBe('Ladeplan konnte nicht berechnet werden.');
+});
+
+test('keeps measured energy separate from plan and never substitutes plan for missing data', function() {
+  let reading = { currentSoc: 0.0964, storedKWh: 1.928, batteryCapacity: 20 };
+  const host = createHost({
+    getSetting: (key) => ({ battery_device_id: 'rct', target_soc: 85, reserve_soc: 10 })[key],
+    getDeviceById: () => ({ getDisplayReading: () => reading }),
+    currentStrategy: { batteryStatus: { currentSoc: 0.1, targetSoc: 0.85 }, chargeIntervals: [], dischargeIntervals: [] },
+  });
+  const result = buildDashboardSummary(host).measuredBattery;
+  expect(result).toMatchObject({ ...reading, reserve: 10, refill: 9 });
+  expect(result.availableCapacityToTarget).toBeCloseTo(15.072);
+  reading = null;
+  expect(buildDashboardSummary(host).measuredBattery.currentSoc).toBeUndefined();
+  expect(buildDashboardSummary(host).measuredBattery.availableCapacityToTarget).toBeNull();
 });

@@ -1,5 +1,6 @@
 'use strict';
 
+const { Identifier, BatteryStatus } = require('../../lib/rctjavalib/datagram');
 const policy = require('../../lib/settings-policy');
 
 const { slotStart } = require('./price-recovery-core');
@@ -218,6 +219,8 @@ class EnergyOptimizerDevice extends RCTDevice {
   async onInit() {
     const lifecycle = this.beginLifecycle();
     this.cancelControl();
+    this.recoveryEvents = [];
+    this.batteryPause = null;
     this.controlledBattery = null;
     this.releasePending = false;
     // Homey retains device warnings across upgrades, unlike releasePending.
@@ -393,72 +396,89 @@ class EnergyOptimizerDevice extends RCTDevice {
   /**
    * Start the Energy Optimizer
    */
+  recordRecovery(stage, start = Date.now(), outcome = 'failed') {
+    this.recoveryEvents = [...(this.recoveryEvents || []).slice(-63), {
+      stage, at: Date.now(), elapsedMs: Date.now() - start, outcome,
+    }];
+  }
+
   async startOptimizer() {
     const slot = slotStart(Date.now());
-    if (this.deleted || this.startingControl || this.lastOptimizationSlot === slot) return;
+    if (this.deleted || this.startingControl || this.lastOptimizationSlot === slot) return undefined;
     this.startingControl = true;
     this.controlStopped = false;
     const epoch = this.controlEpoch;
     this.log('Starting Energy Optimizer...');
+    const started = Date.now();
+    this.startingSince = started;
+    // Observe slow startup, never break the mutex or race an unresolved write.
+    const watch = setTimeout(() => {
+      if (epoch !== this.controlEpoch || !this.startingControl) return;
+      this.recordRecovery('startup', started, 'slow');
+      this.scheduleRecheck();
+    }, 90000);
 
     try {
       // Reconcile a persisted attempt before waiting on prices after restart.
-      if (this.controlledId && this.getStoreValue('grid_attempt_until') && !this.delivery) {
+      if (this.batteryPause || (this.controlledId && this.getStoreValue('grid_attempt_until') && !this.delivery)) {
+        // Handback may finish in a later poll, before any price session exists.
+        this.refreshPriceSettings = !this.priceSession;
         await this.releaseOverride(true);
-        if (epoch !== this.controlEpoch || this.releasePending) return;
+        if (epoch !== this.controlEpoch || this.releasePending) return undefined;
       }
       await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.starting'));
 
       // Validate configuration
       const config = this.validateConfiguration();
-      if (epoch !== this.controlEpoch) return;
+      if (epoch !== this.controlEpoch) return undefined;
       if (!config.valid) {
         await this.releaseOverride(true);
         await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.error_config'));
         this.error('Invalid configuration:', config.message);
-        if (epoch !== this.controlEpoch || this.controlStopped || this.deleted) return;
+        if (epoch !== this.controlEpoch || this.controlStopped || this.deleted) return undefined;
         if (this.configUnavailable || this.getAvailable?.() !== false) {
           const pending = this.setUnavailable(config.message);
           this.configUnavailable = true;
           await pending;
         }
-        return;
+        return undefined;
       }
 
       // Run initial price fetch, optimization and data collection
       const fetched = await this.fetchPricesFromTibber();
-      if (epoch !== this.controlEpoch) return;
+      if (epoch !== this.controlEpoch) return undefined;
       const prices = tibberPrices.coverage(this);
       if (prices?.complete && prices.start !== slot) {
         await this.invalidPlan(epoch);
         if (epoch === this.controlEpoch && !this.releasePending) {
           await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.prices_ready'));
         }
-        return;
+        return undefined;
       }
       if (fetched === false) {
         if (this.priceSession) this.priceSession.degraded = true;
         this.currentStrategy = null;
         await this.invalidPlan(epoch);
-        return;
+        return undefined;
       }
-      if (slotStart(Date.now()) !== slot) return;
+      if (slotStart(Date.now()) !== slot) return undefined;
       const applied = await this.decideSlot(epoch, slot, true);
-      if (epoch !== this.controlEpoch || slotStart(Date.now()) !== slot || !applied) return;
+      if (epoch !== this.controlEpoch || slotStart(Date.now()) !== slot || !applied) return undefined;
       await this.setAvailable();
-      if (epoch !== this.controlEpoch || slotStart(Date.now()) !== slot) return;
+      if (epoch !== this.controlEpoch || slotStart(Date.now()) !== slot) return undefined;
       this.configUnavailable = false;
       this.modeUnavailable = false;
       await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.active'));
 
-      if (epoch !== this.controlEpoch) return;
+      if (epoch !== this.controlEpoch) return undefined;
       this.log('✓ Energy Optimizer started successfully');
       this.log('  Polling is handled by RCTDevice.startPolling()');
     } catch (error) {
-      if (epoch !== this.controlEpoch) return;
+      if (epoch !== this.controlEpoch) return undefined;
+      if (this.batteryPause) return this.showBatteryPause();
       this.error('Error starting optimizer:', error);
       this.scheduleRecheck();
-      if (epoch !== this.controlEpoch) return;
+      if (epoch !== this.controlEpoch) return undefined;
       await this.setCapabilityValueIfChanged('optimizer_status', `${this.homey.__('status.error')}: ${error.message}`);
       if (epoch === this.controlEpoch) {
         const pending = this.setUnavailable(error.message);
@@ -466,8 +486,16 @@ class EnergyOptimizerDevice extends RCTDevice {
         await pending;
       }
     } finally {
-      if (epoch === this.controlEpoch) this.startingControl = false;
+      clearTimeout(watch);
+      if (epoch === this.controlEpoch) {
+        this.startingControl = false;
+        this.startingSince = null;
+        this.recordRecovery('startup', started, this.currentStrategy ? 'planned' : 'no-plan');
+        if (!this.currentStrategy && !this.configUnavailable && !this.controlStopped
+          && Date.now() - started >= 90000) this.scheduleRecheck();
+      }
     }
+    return undefined;
   }
 
   async decisionInputs() {
@@ -523,7 +551,7 @@ class EnergyOptimizerDevice extends RCTDevice {
   }
 
   scheduleRecheck() {
-    if (this.deleted || this.recheckTimer != null) return;
+    if (this.deleted || this.batteryPause || this.recheckTimer != null) return;
     const epoch = this.controlEpoch;
     // Offsets from failure: 2, 10, 30 and 60 seconds, then bounded backoff.
     const delays = [2, 8, 20, 30, 60, 120, 240, 300];
@@ -562,8 +590,10 @@ class EnergyOptimizerDevice extends RCTDevice {
   }
 
   async showStopped() {
+    if (this.batteryPause) return this.showBatteryPause();
     const key = this.releasePending ? 'status.release_pending' : 'status.stopped';
     await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__(key));
+    return undefined;
   }
 
   async releaseOverride(writable) {
@@ -589,6 +619,30 @@ class EnergyOptimizerDevice extends RCTDevice {
     }
   }
 
+  noteCalibration(error) {
+    // v2.0.1 carries the decoded phase only in the exception text.
+    if (error.code !== 'BATTERY_NOT_NORMAL' || error.modeResult?.outcome !== 'blocked'
+      || error.modeResult.verified !== 0 || !this.controlledId) return false;
+    const code = [8, 1024].find((n) => error.message?.endsWith(`Current status: ${BatteryStatus.decode(n)}`));
+    if (!code) return false;
+    this.batteryPause = { id: this.controlledId, code, at: Date.now() };
+    this.releasePending = true;
+    this.clearRecheck();
+    return true;
+  }
+
+  async showBatteryPause() {
+    const code = this.batteryPause?.code;
+    const fallback = code == null ? 'unknown' : 'protected';
+    const key = [8, 1024].includes(code) ? code : fallback;
+    const message = this.homey.__(`status.battery_${key}`);
+    try {
+      await this.setCapabilityValueIfChanged('optimizer_status', message);
+    } catch (error) {
+      this.error('Battery status display failed', error);
+    }
+  }
+
   async clearOverride(writable, epoch) {
     if (epoch !== this.controlEpoch) return;
     // Running defaults are authoritative even without an ownership record.
@@ -596,30 +650,45 @@ class EnergyOptimizerDevice extends RCTDevice {
       this.controlledId = this.getSetting?.('battery_device_id');
     }
     if (!this.controlledId) return;
+    const started = Date.now();
     try {
       const battery = this.controlledBattery || this.getDeviceById('rct-power-storage-dc', this.controlledId);
       if (!battery || battery.deleted || battery.getData().id !== this.controlledId) {
         throw new Error(this.homey.__('error.battery_not_found'));
       }
       const { lifecycle } = this;
-      await modeControl.release(battery, this.getData().id, () => writable && epoch === this.controlEpoch,
-        () => lifecycle === this.lifecycle);
-      if (epoch !== this.controlEpoch) return;
-      if (!this.isDeleting) {
-        if (this.getStoreValue('controlled_battery')) await this.unsetStoreValue('controlled_battery');
-        if (epoch !== this.controlEpoch) return;
-        if (this.releasePending || this.confirmWarningAfterBoot) {
-          await this.unsetWarning();
-          this.confirmWarningAfterBoot = false;
+      if (this.batteryPause?.id === this.controlledId) {
+        if (!writable || this.deleted || Date.now() - this.batteryPause.at < 60000) return;
+        let code = null;
+        try {
+          await battery.ensureConnection({ throwOnError: true });
+          if (epoch !== this.controlEpoch || this.deleted || battery.deleted) return;
+          const value = await battery.conn.query(Identifier.BATTERY_STATUS);
+          if (Number.isInteger(value) && value >= 0) code = value;
+        } catch (error) {
+          this.error('Battery status unavailable', error);
         }
+        if (epoch !== this.controlEpoch || this.deleted || battery.deleted) return;
+        this.recordRecovery('battery-status', started, String(code ?? 'unknown'));
+        if (code !== 0) {
+          this.batteryPause = { id: this.controlledId, code, at: Date.now() };
+          await this.showBatteryPause();
+          return;
+        }
+        // Zero only permits reconciliation. The library still guards every write.
+        this.batteryPause = null;
       }
+      await modeControl.release(battery, this.getData().id, () => writable && epoch === this.controlEpoch,
+        () => lifecycle === this.lifecycle, (stage) => this.recordRecovery(stage));
       if (epoch !== this.controlEpoch) return;
-      this.controlledId = null;
-      this.controlledBattery = null;
-      this.releasePending = false;
-      this.clearRecheck();
+      this.recordRecovery('release', started, 'confirmed');
     } catch (error) {
       if (epoch !== this.controlEpoch) return;
+      this.recordRecovery('release', started, error.modeResult?.outcome || 'unconfirmed');
+      if (this.noteCalibration(error)) {
+        if (!this.isDeleting) await this.showBatteryPause();
+        return;
+      }
       this.releasePending = true;
       this.scheduleRecheck();
       this.error('Inverter release not confirmed', error);
@@ -630,19 +699,68 @@ class EnergyOptimizerDevice extends RCTDevice {
           this.error('Cannot display release warning', warningError);
         }
       }
+      return;
+    }
+    const warn = this.releasePending || this.confirmWarningAfterBoot;
+    this.controlledId = null;
+    this.controlledBattery = null;
+    this.releasePending = false;
+    this.clearRecheck();
+    if (this.isDeleting) return;
+    try {
+      if (this.getStoreValue('controlled_battery')) await this.unsetStoreValue('controlled_battery');
+    } catch (error) {
+      this.recordRecovery('owner-store');
+      this.error('Confirmed release: owner cleanup failed', error);
+      if (epoch !== this.controlEpoch) return;
+      if (this.ownerRelease?.epoch === epoch) this.ownerRelease.cleanupFailed = true;
+      try {
+        await this.unsetStoreValue('controlled_battery');
+      } catch (retryError) {
+        if (epoch !== this.controlEpoch) return;
+        try {
+          await this.setStoreValue('controlled_battery', null);
+        } catch (failure) {
+          this.recordRecovery('owner-fallback');
+          this.error('Confirmed release: stale owner may survive reboot', failure);
+        }
+      }
+    }
+    if (epoch === this.controlEpoch && warn) await this.clearControlWarning(epoch);
+  }
+
+  async clearControlWarning(epoch) {
+    try {
+      await this.unsetWarning();
+      if (epoch === this.controlEpoch) this.confirmWarningAfterBoot = false;
+    } catch (error) {
+      this.recordRecovery('optimizer-warning');
+      this.error('Cannot clear optimizer warning', error);
+      if (epoch === this.controlEpoch) this.confirmWarningAfterBoot = true;
     }
   }
 
-  async invalidPlan(epoch) {
+  async invalidPlan(epoch, interruptionReason = 'Invalid plan') {
     if (epoch !== this.controlEpoch || this.controlStopped) return false;
     this._lastStrategyInputHash = null;
     if (!this.currentStrategy?.invalid) this.currentStrategy = null;
-    await this.releaseOverride(true);
+    const interrupted = this.delivery;
+    // Release first: this detaches the slot synchronously, even if handback is pending.
+    const release = this.releaseOverride(true);
+    if (interrupted?.charge && interrupted.running) {
+      try {
+        delivery.record(this, interrupted, interruptionReason);
+      } catch (error) {
+        this.error('Invalid plan accounting failed', error);
+      }
+    }
+    await release;
     if (epoch === this.controlEpoch) {
       const coverage = tibberPrices.coverage(this);
       const missing = coverage?.complete === false;
-      const fallback = this.currentStrategy?.invalid ? 'dashboard.current_reason.invalid_plan' : 'status.no_data';
-      const waiting = coverage?.complete && !this.currentStrategy;
+      const hasPrice = Number.isFinite(getPriceAtTime(new Date(), this.priceCache, INTERVAL_MINUTES));
+      const fallback = hasPrice || this.currentStrategy?.invalid ? 'dashboard.current_reason.invalid_plan' : 'status.no_data';
+      const waiting = (coverage?.complete || hasPrice) && !this.currentStrategy;
       let reason = waiting ? 'status.plan_waiting' : fallback;
       if (missing) reason = 'status.prices_incomplete';
       const key = this.releasePending ? 'status.release_pending' : reason;
@@ -696,8 +814,10 @@ class EnergyOptimizerDevice extends RCTDevice {
   }
 
   async recoverReservedSlot(epoch, slot) {
+    const prior = this.currentStrategy;
     const current = () => epoch === this.controlEpoch && !this.controlStopped && !this.deleted
-      && !this.currentStrategy && !this.controlledId && !this.delivery?.running
+      && prior === this.currentStrategy && !prior?.invalid && !prior?.previewOnly
+      && !this.startingControl && !this.controlledId && !this.delivery?.running
       && !this.ownerRelease && !this.releasePending && !this.pendingSettings
       && this.lastOptimizationSlot === slot && slotStart(Date.now()) === slot
       && this.getCapabilityValue('onoff') && tibberPrices.coverage(this)?.complete && !this.priceSession.degraded;
@@ -708,11 +828,22 @@ class EnergyOptimizerDevice extends RCTDevice {
     // A reserved decision is not necessarily a grid attempt. Never dispatch
     // the preview or replay the economic decision. Rebuild a fresh plan only
     // for the existing reserve-only path, including its durable grid lock.
+    // A previous grid attempt blocks charging, not protection against
+    // observed discharge. Keep the existing preview on noise or stale data.
+    const refill = () => !(this.getStoreValue('grid_attempt_until') > Date.now())
+      && inputs.soc <= policy.floor(this) - 1;
+    const draining = Number.isFinite(inputs.chargeW)
+      && inputs.chargeW < -Math.max(1, this.getSettingOrDefault('grid_tolerance_w', 50));
     const eligible = () => !this.delivery && !this.reservingGrid && !this.pvKickstart
       && inputs.battery && inputs.battery === this.getDeviceById('rct-power-storage-dc', this.getSetting('battery_device_id'))
-      && !(this.getStoreValue('grid_attempt_until') > Date.now())
-      && inputs.soc > reserve.CUTOFF && inputs.soc <= policy.floor(this) - 1
+      && inputs.soc > reserve.CUTOFF && inputs.soc <= policy.floor(this) && (refill() || draining)
       && Number.isFinite(inputs.capacity) && inputs.capacity > 0;
+    // A handback clears the mode but may leave a valid plan. Only
+    // restore reserve protection; never repeat the economic decision.
+    if (prior) {
+      if (eligible()) await this.executeOptimizationStrategy(slot, { ...inputs, reserveOnly: true });
+      return;
+    }
     if (eligible()) {
       await this.calculateOptimalStrategy({ force: true, measuredSoc: inputs.soc, measuredCapacity: inputs.capacity });
       if (epoch !== this.controlEpoch || this.controlStopped || this.deleted) return;
@@ -738,7 +869,7 @@ class EnergyOptimizerDevice extends RCTDevice {
   async reconcileSlot(epoch, slot) {
     const plan = this.currentStrategy;
     const active = this.delivery;
-    const mode = active?.charge && active.running ? 'CHARGE' : this.lastBatteryMode;
+    let mode = active?.charge && active.running ? 'CHARGE' : this.lastBatteryMode;
     const current = () => !this.deleted && !this.controlStopped && this.getCapabilityValue('onoff')
       && !this.startingControl && !this.pendingSettings && !this.releasePending && !this.ownerRelease
       && epoch === this.controlEpoch && plan === this.currentStrategy && active === this.delivery
@@ -756,18 +887,32 @@ class EnergyOptimizerDevice extends RCTDevice {
       await this.invalidPlan(epoch);
       return;
     }
-    const { value, expires } = await strategyExecutionService.sampleSoc(this, battery);
+    const { value, expires } = await strategyExecutionService.sampleSoc(this, battery, false, active);
     if (!current()) return;
     if (value === null || !inputs.current()) {
-      await this.invalidPlan(epoch);
+      await this.invalidPlan(epoch, value === null ? 'Unknown SoC' : 'Decision inputs changed');
       return;
     }
+    const releaseAndRecord = async (reason) => {
+      // Start the protective release first; it synchronously detaches the slot.
+      const release = this.releaseOverride(true);
+      if (active?.charge && active.running) {
+        try {
+          delivery.record(this, active, reason);
+        } catch (error) {
+          this.error('Reconciliation accounting failed', error);
+        }
+      }
+      await release;
+    };
     if (value <= reserve.CUTOFF || (mode === 'CHARGE' && (!strategyExecutionService.belowGridTarget(this, value)
       || (active?.reserve && value >= policy.floor(this))))) {
-      await this.releaseOverride(true);
+      await releaseAndRecord('Reconcile SoC boundary');
       return;
     }
-    if (mode !== 'CHARGE' && value <= policy.floor(this) && (mode !== 'CONSTANT'
+    const surplus = mode !== 'CHARGE' && reserve.solarSurplus(this, inputs);
+    if (surplus) mode = 'NORMAL';
+    if (!surplus && mode !== 'CHARGE' && value <= policy.floor(this) && (mode !== 'CONSTANT'
       || (value <= policy.floor(this) - 1 && !(this.getStoreValue('grid_attempt_until') > Date.now())))) {
       await this.executeOptimizationStrategy(slot, { ...inputs, reserveOnly: true });
       return;
@@ -777,9 +922,10 @@ class EnergyOptimizerDevice extends RCTDevice {
       && active.battery === battery && active.grid < active.budget
       && battery.getSetting('max_grid_charge_power') >= active.watts);
     if (!withinBudget()) {
-      await this.releaseOverride(true);
+      await releaseAndRecord('Reconcile delivery limit');
       return;
     }
+    if (active?.charge && active.gap) return;
     const applied = await this.applyBatteryMode(battery, {
       mode,
       inputs: { ...inputs, current: () => current() && inputs.current() && withinBudget() },
@@ -787,6 +933,16 @@ class EnergyOptimizerDevice extends RCTDevice {
       socExpires: expires,
       watts: active?.watts,
     }, epoch);
+    if (applied && current() && mode !== 'CHARGE') {
+      this.lastBatteryMode = mode;
+      this.updateLiveEnergyState?.({
+        decisionMode: mode,
+        gridPowerW: inputs.grid,
+        solarPowerW: inputs.solar,
+        batteryPowerW: inputs.chargeW,
+        source: 'strategy-execution',
+      });
+    }
     if (!applied && current()) this.scheduleRecheck();
   }
 
@@ -795,19 +951,23 @@ class EnergyOptimizerDevice extends RCTDevice {
     if (this.controlStopped || !this.getCapabilityValue('onoff')) {
       if (this.releasePending && !this.deleted && !this.reconciling) {
         this.reconciling = true;
-        await this.releaseOverride(true);
-        this.reconciling = false;
+        try {
+          await this.releaseOverride(true);
+        } finally {
+          this.reconciling = false;
+        }
         if (this.controlStopped) await this.showStopped();
       }
-      return; // Skip if optimizer is disabled
+      return undefined; // Skip if optimizer is disabled
     }
 
     // Mutex: avoid overlapping ticks if a previous tick is still running
     if (this.startingControl || this._updateDeviceDataRunning) {
       this.debug('⏭️ Skipping update tick (previous still running)');
-      return;
+      return undefined;
     }
     this._updateDeviceDataRunning = true;
+    this.tickSince = Date.now();
 
     const now = new Date();
     const slot = slotStart(now.getTime());
@@ -818,16 +978,16 @@ class EnergyOptimizerDevice extends RCTDevice {
       // Do not assume when Homey getters reflect accepted callbacks.
       if (this.pendingSettings) {
         const changes = Object.entries(this.pendingSettings.changes);
-        if (changes.some(([key, value]) => this.getSetting(key) !== value)) return;
+        if (changes.some(([key, value]) => this.getSetting(key) !== value)) return undefined;
         this.pendingSettings = null;
       }
       if (this.refreshPriceSettings && !this.validateConfiguration().valid) {
         await this.setCapabilityValueIfChanged('optimizer_status', this.homey.__('status.error_config'));
-        return;
+        return undefined;
       }
       if (this.releasePending) {
         await this.releaseOverride(true);
-        if (this.releasePending || !current()) return;
+        if (this.releasePending || !current()) return undefined;
       }
       const wasControlled = this.controlledId;
       const prices = tibberPrices.coverage(this);
@@ -835,20 +995,20 @@ class EnergyOptimizerDevice extends RCTDevice {
       const recovering = prices && (!prices.complete || this.priceSession.degraded);
       if (recovering) {
         await this.recoverPrices(epoch, prices);
-        if (epoch !== this.controlEpoch) return;
+        if (epoch !== this.controlEpoch) return undefined;
       } else {
         if (this.controlledId && (!this.currentStrategy || this.currentStrategy.invalid
           || !Number.isFinite(getPriceAtTime(now, this.priceCache, INTERVAL_MINUTES)))) {
           await this.invalidPlan(epoch);
-          if (epoch !== this.controlEpoch) return;
+          if (epoch !== this.controlEpoch) return undefined;
         }
         if (this.controlledId || this.releasePending) {
-          if (!await strategyExecutionService.checkActiveSoc(this, epoch) || epoch !== this.controlEpoch) return;
+          if (!await strategyExecutionService.checkActiveSoc(this, epoch) || epoch !== this.controlEpoch) return undefined;
         }
       }
 
       // Check for data collection (every 15 minutes: 0, 15, 30, 45)
-      if (!current()) return;
+      if (!current()) return undefined;
       const isQuarterHour = now.getTime() - slot < 60000;
       if (isQuarterHour && this.lastDataSlot !== slot) {
         this.log(`📊 Data collection triggered at ${now.toLocaleTimeString('de-DE')}`);
@@ -856,10 +1016,10 @@ class EnergyOptimizerDevice extends RCTDevice {
         await this.collectCurrentData();
       }
 
-      if (recovering || !current()) return;
+      if (recovering || !current()) return undefined;
       if (this.lastOptimizationSlot == null || slot > this.lastOptimizationSlot) {
         const applied = await this.decideSlot(epoch, slot);
-        if (!current()) return;
+        if (!current()) return undefined;
         const plan = this.currentStrategy;
         if (applied === true && (this.configUnavailable || this.modeUnavailable) && epoch === this.controlEpoch
           && !this.controlStopped && !this.deleted && !this.releasePending && this.getCapabilityValue('onoff')
@@ -872,18 +1032,20 @@ class EnergyOptimizerDevice extends RCTDevice {
           }
         }
       } else if (this.lastOptimizationSlot === slot && (!wasControlled || this.controlledId)) {
-        if (!this.currentStrategy && !this.controlledId && !this.delivery?.running && prices?.complete) {
+        if ((!this.currentStrategy || !this.lastBatteryMode) && !this.controlledId && !this.delivery?.running && prices?.complete) {
           await this.recoverReservedSlot(epoch, slot);
         } else {
           await this.reconcileSlot(epoch, slot);
         }
       }
     } catch (error) {
+      if (current() && this.batteryPause) return this.showBatteryPause();
       if (current()) this.scheduleRecheck();
       this.error('Error in updateDeviceData:', error);
     } finally {
       if (epoch === this.controlEpoch) this._updateDeviceDataRunning = false;
     }
+    return undefined;
   }
 
   async recoverPrices(epoch, prices) {
@@ -1087,12 +1249,21 @@ class EnergyOptimizerDevice extends RCTDevice {
       watts: decision.watts,
       onVerified: decision.slot?.charge ? decision.slot.verified : undefined,
     };
-    const applied = await batteryModeService.applyBatteryMode(this, batteryDevice, decision, control);
+    const started = Date.now();
+    let applied;
+    try {
+      applied = await batteryModeService.applyBatteryMode(this, batteryDevice, decision, control);
+      if (!applied || Date.now() - started >= 5000) {
+        this.recordRecovery?.('apply', started, applied ? 'slow' : 'interrupted');
+      }
+    } catch (error) {
+      if (epoch === this.controlEpoch) this.noteCalibration?.(error);
+      this.recordRecovery?.('apply', started, error.modeResult?.outcome || error.cause?.modeResult?.outcome || 'failed');
+      throw error;
+    }
     if (applied && current()) this.clearRecheck();
     if (applied && current() && (this.releasePending || this.confirmWarningAfterBoot)) {
-      await this.unsetWarning();
-      this.confirmWarningAfterBoot = false;
-      this.releasePending = false;
+      await this.clearControlWarning(this.controlEpoch);
     }
     return applied && current();
   }

@@ -1,5 +1,7 @@
 'use strict';
 
+const deliveryMonitor = require('../../lib/delivery-monitor');
+
 const { acquiredAt, recordPower } = require('../../lib/power-sample');
 const RCTDevice = require('../../lib/rct-device');
 const { Identifier } = require('../../lib/rctjavalib/datagram');
@@ -79,9 +81,17 @@ module.exports = class MyDevice extends RCTDevice {
 
     try {
       const connection = this.conn;
+      if (deliveryMonitor.pending.has(connection)) {
+        await deliveryMonitor.pending.get(connection);
+        if (this.powerPoll !== poll || this.conn !== connection) return;
+      }
       const solarpowera = await connection.queryFloat32(Identifier.SOLAR_GEN_A_POWER_W);
       if (this.powerPoll !== poll) return;
       const received = acquiredAt(connection, Identifier.SOLAR_GEN_A_POWER_W, solarpowera);
+      if (deliveryMonitor.pending.has(this.conn)) {
+        await deliveryMonitor.pending.get(this.conn);
+        if (this.powerPoll !== poll || this.conn !== connection) return;
+      }
       const solarpowerb = await this.conn.queryFloat32(Identifier.SOLAR_GEN_B_POWER_W);
       if (this.powerPoll !== poll) return;
       const receivedB = acquiredAt(this.conn, Identifier.SOLAR_GEN_B_POWER_W, solarpowerb);

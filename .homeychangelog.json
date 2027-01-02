@@ -1,4 +1,76 @@
 {
+  "4.7.30": {
+    "en": "Keep a new inverter connection open when an earlier battery poll times out.",
+    "de": "Eine neue Verbindung zum Wechselrichter bleibt erhalten, wenn eine frühere Batterieabfrage das Zeitlimit überschreitet."
+  },
+  "4.7.29": {
+    "en": "Retry the battery level check once after a reconnect during charging and distinguish missing readings from invalid plans.",
+    "de": "Nach einer Wiederverbindung während des Ladens prüft der Optimierer den Ladestand einmal erneut und unterscheidet fehlende Messwerte von ungültigen Plänen."
+  },
+  "4.7.28": {
+    "en": "Restore reserve protection after returning control to the inverter without repeating a charging decision.",
+    "de": "Der Optimierer stellt nach der Rückgabe an den Wechselrichter den Reserveschutz wieder her, ohne eine Ladeentscheidung zu wiederholen."
+  },
+  "4.7.26": {
+    "en": "Keep measured grid charging in the energy balance when the charging plan becomes invalid.",
+    "de": "Bereits gemessene Netzladung bleibt in der Energiebilanz, wenn der Ladeplan ungültig wird."
+  },
+  "4.7.25": {
+    "en": "Retry a timed-out charge level read during grid charging within the existing safety deadline.",
+    "de": "Bei Netzladung wird der Ladestand nach einem Timeout innerhalb der bestehenden Schutzfrist erneut abgefragt."
+  },
+  "4.7.24": {
+    "en": "Keep measured grid charging in the balance when a follow-up check stops charging at a battery or delivery limit.",
+    "de": "Gemessene Netzladung bleibt in der Bilanz, wenn eine erneute Prüfung die Ladung an einer Batterie- oder Liefergrenze beendet."
+  },
+  "4.7.23": {
+    "en": "Keep the charge record when the inverter needs a second confirmation of control handback.",
+    "de": "Der Ladeversuch bleibt in der Bilanz, wenn die Rückgabe an den Wechselrichter erst später bestätigt wird."
+  },
+  "4.7.22": {
+    "en": "Retry a queued battery level check once after reconnection during charging, within the original time limit.",
+    "de": "Während der Ladung wird eine wartende Ladezustandsprüfung nach Neuverbindung einmal innerhalb der ursprünglichen Frist wiederholt."
+  },
+  "4.7.21": {
+    "en": "Retry paired power readings after inverter reconnection without extending the charging safety deadline.",
+    "de": "Nach erneuter Verbindung zum Wechselrichter werden beide Leistungswerte neu gelesen. Die Sicherheitsfrist der Ladung bleibt unverändert."
+  },
+  "4.7.20": {
+    "en": "Give delayed telemetry reads one extra polling interval to finish without postponing optimizer ticks.",
+    "de": "Verzögerte Messabfragen erhalten einen zusätzlichen Takt, ohne den Optimierer zu verschieben."
+  },
+  "4.7.15": {
+    "en": "Separate queue wait from measurement time, defer display reads, clarify status and compare estimated grid charging with planned energy.",
+    "de": "Trennt Warte- und Messzeit, verschiebt Anzeigeabfragen, präzisiert Statusmeldungen und vergleicht geschätzte mit geplanter Netzladung."
+  },
+  "4.7.14": {
+    "en": "Allow 60 seconds for missing grid charge measurements without extending the charging window.",
+    "de": "Toleriert Messlücken bei der Netzladung für 60 Sekunden, ohne das Ladefenster zu verlängern."
+  },
+  "4.7.13": {
+    "en": "Retry brief power measurement gaps during grid charging without extending the original deadline.",
+    "de": "Überbrückt kurze Leistungsmessausfälle bei Netzladung ohne Verlängerung des Ladefensters."
+  },
+  "4.7.12": {
+    "en": "Read fresh charging measurements together and explain meter-related stops.",
+    "de": "Liest frische Lademesswerte zusammen und erklärt messbedingte Abbrüche."
+  },
+  "4.7.11": {
+    "en": "Protect the reserve during measured discharge after a grid attempt and report recent charging outcomes.",
+    "de": "Schützt die Reserve bei gemessener Entladung nach einem Ladeversuch und zeigt Ladeergebnisse in der Diagnose."
+  },
+  "4.7.10": {
+    "en": "Show measured battery level, measurement time and reserve thresholds separately from the plan.",
+    "de": "Zeigt gemessenen Ladestand, Messzeit und Reservegrenzen getrennt vom Plan."
+  },
+  "4.7.9": {
+    "en": "Allow live solar surplus to charge the battery at the reserve limit, including between planning intervals.",
+    "de": "Solarüberschuss kann die Batterie auch an der Reservegrenze und zwischen Planintervallen laden."
+  },
+  "4.7.8": {
+    "en": "Resume electricity price retrieval and planning after delayed inverter handback at startup.",
+    "de": "Nach verzögerter Rückgabe der Wechselrichtersteuerung beim Start werden Strompreise wieder abgerufen und Ladepläne berechnet."
+  },
   "4.7.7": {
     "en": "Clearer monochrome icons for optimizer status, next charge start and estimated savings.",
     "de": "Besser lesbare einfarbige Symbole für Optimiererstatus, nächsten Ladestart und geschätzte Ersparnis."
@@ -243,5 +315,25 @@
   "4.5.6": {
     "en": "Respond promptly to optimizer switches and wait for inverter handback before restarting. Unconfirmed changes still require verification.",
     "de": "Der Optimierer reagiert schneller auf Schaltbefehle und wartet vor dem Neustart auf die Rückgabe. Unbestätigte Änderungen müssen weiterhin geprüft werden."
+  },
+  "4.7.16": {
+    "en": "Prevent missed fast inverter responses and preserve the original error when verifying writes.",
+    "de": "Schnelle Wechselrichterantworten werden zuverlässig erfasst. Beim Rücklesen bleibt die Fehlerursache erhalten."
+  },
+  "4.7.17": {
+    "en": "Separate confirmed handback from local cleanup and improve optimizer recovery diagnostics.",
+    "de": "Bestätigte Rückgaben bleiben bei lokalen Fehlern erhalten. Verbesserte Diagnose beim Wiederanlauf."
+  },
+  "4.7.18": {
+    "en": "Show battery calibration phase, pause optimization and recheck battery status before resuming.",
+    "de": "Der Optimierer zeigt die Kalibrierungsphase an, pausiert und prüft vor dem Wiederanlauf den Batteriestatus."
+  },
+  "4.7.19": {
+    "de": "Nach Empfangszeitüberschreitungen die Verbindung wechseln, Wiederholungen begrenzen und Wartezeiten erfassen.",
+    "en": "Isolate timed-out connections, limit repeated receive timeouts and record communication delays."
+  },
+  "4.7.27": {
+    "en": "Restore reserve protection after returning control to the inverter without repeating a charging decision.",
+    "de": "Der Optimierer stellt nach der Rückgabe an den Wechselrichter den Reserveschutz wieder her, ohne eine Ladeentscheidung zu wiederholen."
   }
 }

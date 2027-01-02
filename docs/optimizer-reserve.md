@@ -16,6 +16,7 @@ counts toward the 10 s freshness limit. Only the display may substitute tower
 one on failure or round to integer percent. Pre-write revalidation forces
 a new sample independently of polling.
 
+At dispatch and each poll, measured PV export or ongoing solar charging allows NORMAL instead of a reserve lock or unplanned refill. Without that evidence the following rules apply:
 - Above 9% through 10%: prevent discharge, including during PV kickstart.
 - Above 8% through 9%: allow a small grid purchase even at high prices.
   Budget = measured capacity times the fractional deficit to 10%. A planned

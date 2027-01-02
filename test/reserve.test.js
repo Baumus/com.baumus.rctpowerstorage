@@ -29,3 +29,22 @@ test('missing capacity, invalid target and duplicate attempts do not start a ref
   expect(protect(normal, 10.01, 10, 85)).toBe(normal);
   expect(protect({ mode: 'IDLE' }, 9, 10, 85).mode).toBe('IDLE');
 });
+
+const { solarSurplus } = require('../drivers/energy-optimizer/services/reserve');
+
+const host = { getSettingOrDefault: (key, fallback) => fallback };
+const live = {
+  battery: {}, current: () => true, solar: 813, grid: -386, chargeW: -5,
+};
+
+test.each([
+  [{}, true], [{ grid: 0, chargeW: 380 }, true], [{ grid: 0 }, false],
+  [{ grid: 200 }, false], [{ solar: 0 }, false], [{ chargeW: -400 }, false],
+  [{ current: () => false }, false], [{ grid: null }, false], [{ chargeW: null }, false],
+])('reserve follows fresh solar surplus %p', (patch, expected) => {
+  const surplus = solarSurplus(host, { ...live, ...patch });
+  expect(surplus).toBe(expected);
+  expect(protect(normal, 10, 22.9, 85, false, 10, surplus).mode).toBe(expected ? 'NORMAL' : 'CONSTANT');
+  expect(protect(grid, 10, 22.9, 85, false, 10, surplus)).toBe(grid);
+  expect(protect(normal, 8, 22.9, 85, false, 10, surplus).handback).toBe(true);
+});

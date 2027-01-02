@@ -196,12 +196,36 @@ function gridTarget(host) {
   return Number(host.getSettingOrDefault('target_soc', DEFAULT_TARGET_SOC));
 }
 
-async function sampleSoc(host, battery, fresh = false) {
+async function sampleSoc(host, battery, fresh = false, activeSlot = null) {
   const sample = { started: Date.now(), fresh };
+  if (activeSlot?.running && activeSlot.charge) {
+    sample.fresh = true;
+    sample.until = Math.min(activeSlot.deadline, sample.started + SOC_MAX_AGE_MS);
+  }
+  const epoch = host.controlEpoch;
+  const { conn, lifecycle } = battery;
+  const read = async () => {
+    try {
+      return await battery.readControlSoc(true, sample);
+    } catch (error) {
+      const now = Date.now();
+      if (!['RCT_SOC_ROTATED_BEFORE_READ', 'RCT_SOC_RX_RECONNECTED'].includes(error?.code)
+        || !activeSlot || host.delivery !== activeSlot
+        || !activeSlot.running || !activeSlot.charge || now >= activeSlot.deadline
+        || host.controlEpoch !== epoch || host.controlStopped || host.deleted || host.releasePending
+        || battery !== host.controlledBattery || battery.deleted || battery.lifecycle !== lifecycle
+        || !conn || battery.conn !== conn || !conn.conn || conn.conn.destroyed
+        || now < sample.started || now - sample.started >= SOC_MAX_AGE_MS) throw error;
+      // Discard all towers, retaining the original timeout and age limit.
+      sample.retry = true;
+      sample.fresh = true;
+      return battery.readControlSoc(true, sample);
+    }
+  };
   let timer;
   try {
     const value = await Promise.race([
-      battery.readControlSoc(true, sample),
+      read(),
       new Promise((resolve) => {
         timer = setTimeout(() => resolve(null), SOC_MAX_AGE_MS);
       }),
@@ -225,9 +249,19 @@ async function handback(host, epoch, reason) {
   const interrupted = host.delivery;
   await host.releaseOverride(true);
   if (host.controlStopped || host.controlEpoch !== epoch) return false;
-  const key = host.releasePending ? 'status.release_pending' : 'status.battery_use_enabled';
+  const pendingCharge = host.releasePending && interrupted?.running && interrupted.charge;
+  // releaseOverride detached the slot. A later reconciliation cannot recover it.
+  if (pendingCharge) {
+    try {
+      delivery.record(host, interrupted, reason);
+    } catch (error) {
+      host.error('Pending handback accounting failed', error);
+    }
+  }
+  const releasedStatus = reason === 'Meter unavailable' ? 'status.grid_meter_stop' : 'status.battery_use_enabled';
+  const key = host.releasePending ? 'status.release_pending' : releasedStatus;
   await host.setCapabilityValueIfChanged('optimizer_status', host.homey.__(key));
-  if (host.releasePending || host.controlStopped || host.controlEpoch !== epoch || host.delivery?.running) return false;
+  if (pendingCharge || host.releasePending || host.controlStopped || host.controlEpoch !== epoch || host.delivery?.running) return false;
   host.lastBatteryMode = BATTERY_MODE.NORMAL;
   host.updateLiveEnergyState?.({ decisionMode: BATTERY_MODE.NORMAL, decisionReason: reason });
   if (interrupted?.running && interrupted.charge) {
@@ -245,7 +279,7 @@ async function checkActiveSoc(host, epoch) {
   const activeMode = () => (host.delivery?.charge && host.delivery.running ? BATTERY_MODE.CHARGE : host.lastBatteryMode);
   const mode = activeMode();
   if (mode !== BATTERY_MODE.CHARGE && mode !== BATTERY_MODE.CONSTANT) return true;
-  const { value } = await sampleSoc(host, host.controlledBattery);
+  const { value } = await sampleSoc(host, host.controlledBattery, false, host.delivery);
   if (host.controlEpoch !== epoch || host.controlStopped || mode !== activeMode()) return false;
   if (value === null) {
     host.currentStrategy = null;
@@ -351,7 +385,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
   if (currentSocPercent === null || (inputs?.battery && !inputs.current())) {
     if (inputs) {
       host.currentStrategy = null;
-      host.lastOptimizationSlot = null;
+      if (!inputs.reserveOnly) host.lastOptimizationSlot = null;
     }
     const released = await handback(host, epoch, 'Unknown SoC');
     return !inputs && released;
@@ -389,7 +423,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
   if (inputs?.reserveOnly && (decision.mode === BATTERY_MODE.IDLE || currentSocPercent > policy.floor(host))) return false;
   const base = inputs?.reserveOnly ? { mode: BATTERY_MODE.CONSTANT, intervalIndex: decision.intervalIndex } : decision;
   decision = reserve.protect(base, currentSocPercent, inputs?.capacity, gridTarget(host),
-    host.getStoreValue?.('grid_attempt_until') > Date.now(), policy.floor(host));
+    host.getStoreValue?.('grid_attempt_until') > Date.now(), policy.floor(host), reserve.solarSurplus(host, inputs));
 
   // PV kickstart:
   // Some inverter setups won't start PV generation while in CONSTANT.
@@ -459,7 +493,7 @@ async function executeOptimizationStrategy(host, epoch, dispatchSlot = slotStart
       if (decision.slot) decision.slot.waitingForOwner = true;
       await release.done;
       if (host.controlStopped || host.deleted || host.controlEpoch !== epoch) return false;
-      const valid = () => current() && !host.ownerRelease && !host.releasePending && host.currentStrategy === plan
+      const valid = () => !release.cleanupFailed && current() && !host.ownerRelease && !host.releasePending && host.currentStrategy === plan
         && !plan.invalid && (!decision.slot || (host.delivery === decision.slot && Date.now() < decision.slot.deadline))
         && Date.now() < expires;
       if (!valid()) {

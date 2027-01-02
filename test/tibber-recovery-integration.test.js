@@ -54,6 +54,30 @@ describe('Tibber recovery through optimizer ticks', function() {
     jest.useRealTimers();
   });
 
+  test('resume price bootstrap after a pending inverter handback at startup', async function() {
+    const host = fixture();
+    host.cancelControl();
+    host.controlledId = 'mock';
+    host.getStoreValue = (key) => (key === 'grid_attempt_until' ? Date.now() + 60000 : null);
+    host.releaseOverride.mockImplementation(() => {
+      host.releasePending = true;
+    });
+    host._fetchWithRetry.mockResolvedValue(response(entries(Date.now(), 133)));
+    await host.startOptimizer();
+    await host.updateDeviceData();
+    expect(host._fetchWithRetry).not.toHaveBeenCalled();
+    host.releaseOverride.mockImplementation(() => {
+      host.releasePending = false;
+      host.controlledId = null;
+    });
+    await host.updateDeviceData();
+    expect(host._fetchWithRetry).toHaveBeenCalledTimes(1);
+    expect(coverage(host).complete).toBe(true);
+    expect(host.executeOptimizationStrategy).not.toHaveBeenCalled();
+    await host.updateDeviceData();
+    expect(host.decisionInputs).toHaveBeenCalled();
+  });
+
   test('fresh telemetry restores only a future preview in a reserved quarter', async function() {
     const host = fixture();
     const preview = { previewOnly: true, chargeIntervals: [] };
@@ -125,6 +149,114 @@ describe('Tibber recovery through optimizer ticks', function() {
     expect(decision.reserve).toBe(true);
     expect(decision.plannedGridEnergyKWh).toBeCloseTo(0.366, 3);
     expect(host.setStoreValue).toHaveBeenCalledWith('grid_attempt_until', Date.now() + 900000);
+  });
+
+  // eslint-disable-next-line mocha/no-setup-in-describe
+  test.each([false, true])('released plan restores hold after missing SoC: %p', async (missing) => {
+    const host = fixture();
+    const battery = { getSetting: () => 6000, readControlSoc: jest.fn(async () => 9.3379) };
+    Object.assign(host, {
+      getDeviceById: () => battery,
+      getSettingOrDefault: (key, fallback) => host.getSetting(key) ?? fallback,
+      getCapabilitySafe: () => 0,
+      setStoreValue: jest.fn(),
+      applyBatteryMode: jest.fn(async () => true),
+      updateBatteryStatus: jest.fn(),
+      executeOptimizationStrategy: Optimizer.prototype.executeOptimizationStrategy,
+    });
+    Object.defineProperty(host, 'normalizedChargePowerKW', { value: 6 });
+    host.homey.setTimeout = setTimeout;
+    host.homey.clearTimeout = clearTimeout;
+    host._fetchWithRetry.mockResolvedValueOnce(response(entries(Date.now(), 133)));
+    await host.fetchPricesFromTibber();
+    host.lastOptimizationSlot = Date.now();
+    host.decisionInputs.mockResolvedValue({
+      battery, current: () => true, soc: 9.3379, capacity: 22.94, grid: -2, solar: 495, chargeW: -1705,
+    });
+    host.calculateOptimalStrategy.mockImplementation(async () => {
+      host.currentStrategy = { chargeIntervals: [{ ...host.priceCache[0], plannedGridEnergyKWh: 1.5 }], dischargeIntervals: [] };
+    });
+    host.getStoreValue = (k) => (k === 'grid_attempt_until' ? Date.now() + 900000 : null);
+    host.lastBatteryMode = null;
+    host.controlledId = null;
+    await host.calculateOptimalStrategy();
+    if (missing) {
+      battery.readControlSoc.mockRejectedValueOnce(new Error('missing'));
+      await host.updateDeviceData();
+      expect(host.applyBatteryMode).not.toHaveBeenCalled();
+      expect(host.lastOptimizationSlot).toBe(Date.now());
+    }
+    await host.updateDeviceData();
+    expect(host.error.mock.calls).toEqual(missing ? [['Control SoC unavailable', new Error('missing')]] : []);
+    expect(host.applyBatteryMode).toHaveBeenCalledTimes(1);
+    expect(host.applyBatteryMode.mock.calls[0][1].mode).toBe('CONSTANT');
+    expect(host.setStoreValue).not.toHaveBeenCalledWith('grid_attempt_until', expect.anything());
+  });
+
+  // eslint-disable-next-line mocha/no-setup-in-describe
+  test.each(['cutoff', 'off', 'owner', 'stale', 'locked', 'replaced', 'preview'])(
+    'released plan rejects unsafe recovery: %s', async (scenario) => {
+      const host = fixture();
+      const battery = {};
+      host.getDeviceById = () => battery;
+      host.getSettingOrDefault = (key, fallback) => host.getSetting(key) ?? fallback;
+      host._fetchWithRetry.mockResolvedValueOnce(response(entries(Date.now(), 133)));
+      await host.fetchPricesFromTibber();
+      host.lastOptimizationSlot = Date.now();
+      host.currentStrategy = { chargeIntervals: [], previewOnly: scenario === 'preview' };
+      host.lastBatteryMode = null;
+      host.getStoreValue = (key) => (key === 'grid_attempt_until' && scenario === 'locked' ? Date.now() + 900000 : null);
+      host.decisionInputs.mockImplementation(async () => {
+        if (scenario === 'owner') host.controlledId = 'other';
+        if (scenario === 'off') host.getCapabilityValue = () => false;
+        if (scenario === 'replaced') host.currentStrategy = { chargeIntervals: [] };
+        return {
+          battery,
+          current: () => scenario !== 'stale',
+          capacity: 22.94,
+          soc: scenario === 'cutoff' ? 8 : 8.8,
+          chargeW: scenario === 'locked' ? 0 : -350,
+        };
+      });
+      await host.updateDeviceData();
+      if (scenario === 'locked') await host.updateDeviceData();
+      expect(host.error.mock.calls).toEqual([]);
+      expect(host.decisionInputs).toHaveBeenCalledTimes(({ preview: 0, locked: 2 })[scenario] ?? 1);
+      expect(host.executeOptimizationStrategy).not.toHaveBeenCalled();
+      expect(host.lastOptimizationSlot).toBe(Date.now());
+    },
+  );
+
+  test('measured discharge in locked preview restores hold without retry', async function() {
+    const host = fixture();
+    const battery = { getSetting: () => 6000, readControlSoc: async () => 9.3379 };
+    Object.assign(host, {
+      getDeviceById: () => battery,
+      getSettingOrDefault: (key, fallback) => host.getSetting(key) ?? fallback,
+      getCapabilitySafe: () => 0,
+      setStoreValue: jest.fn(),
+      applyBatteryMode: jest.fn(async () => true),
+      updateBatteryStatus: jest.fn(),
+      executeOptimizationStrategy: Optimizer.prototype.executeOptimizationStrategy,
+    });
+    Object.defineProperty(host, 'normalizedChargePowerKW', { value: 6 });
+    host.homey.setTimeout = setTimeout;
+    host.homey.clearTimeout = clearTimeout;
+    host._fetchWithRetry.mockResolvedValueOnce(response(entries(Date.now(), 133)));
+    await host.fetchPricesFromTibber();
+    host.lastOptimizationSlot = Date.now();
+    host.decisionInputs.mockResolvedValue({
+      battery, current: () => true, soc: 9.3379, capacity: 22.94, grid: -2, solar: 495, chargeW: -1705,
+    });
+    host.calculateOptimalStrategy.mockImplementation(async () => {
+      host.currentStrategy = { chargeIntervals: [{ ...host.priceCache[0], plannedGridEnergyKWh: 1.5 }], dischargeIntervals: [] };
+    });
+    host.getStoreValue = (k) => (k === 'grid_attempt_until' ? Date.now() + 900000 : null);
+    await host.updateDeviceData();
+    expect(host.error.mock.calls).toEqual([]);
+    expect(host.applyBatteryMode).toHaveBeenCalledTimes(1);
+    expect(host.applyBatteryMode.mock.calls[0][1].mode).toBe('CONSTANT');
+    expect(host.setStoreValue).not.toHaveBeenCalledWith('grid_attempt_until', expect.anything());
   });
 
   // eslint-disable-next-line mocha/no-setup-in-describe

@@ -1,5 +1,7 @@
 'use strict';
 
+const deliveryMonitor = require('../../lib/delivery-monitor');
+
 const { returnMode } = require('../../lib/settings-policy');
 
 const migrate = require('./migration');
@@ -28,6 +30,7 @@ class MyDevice extends RCTDevice {
 
     // Initialize energy tracking
     this._lastUpdate = Date.now();
+    this.displayReading = null;
     this._lastBatteryPower = 0;
     this._batteryTowerCount = null;
     this._tower1CapacityKWh = 0;
@@ -125,6 +128,10 @@ class MyDevice extends RCTDevice {
 
       // RCT 0x400f015b: positive discharge, negative charge (evcc-io/rct v0.3.0).
       const connection = this.conn;
+      if (deliveryMonitor.pending.has(connection)) {
+        await deliveryMonitor.pending.get(connection);
+        if (this.powerPoll !== poll || this.conn !== connection) return;
+      }
       const batteryPowerRaw = await connection.queryFloat32(Identifier.BATTERY_POWER_W);
       if (this.powerPoll !== poll) return;
       const received = acquiredAt(connection, Identifier.BATTERY_POWER_W, batteryPowerRaw);
@@ -175,6 +182,7 @@ class MyDevice extends RCTDevice {
         snapshot = await readTowers(this);
       } catch (error) {
         if (this.powerPoll !== poll || this.deleted) return;
+        this.displayReading = null;
         this.log('Incomplete tower data', error);
         await this.setUnavailable(this.homey.__('status.tower_incomplete'));
         if (this.powerPoll === poll) await this.setCapabilityValue('measure_battery', null);
@@ -183,22 +191,37 @@ class MyDevice extends RCTDevice {
       if (this.powerPoll !== poll || this.deleted) return;
       this._batteryTowerCount = snapshot.count;
       [this._tower1CapacityKWh, this._tower2CapacityKWh] = snapshot.capacities;
+      this.displayReading = {
+        snapshot, connection, lifecycle: this.lifecycle, socket: connection.conn,
+      };
       await this.setCapMeasureBattery(snapshot.percent);
       if (this.powerPoll !== poll) return;
 
       // Grid power (keep custom capability)
+      if (deliveryMonitor.pending.has(this.conn)) {
+        await deliveryMonitor.pending.get(this.conn);
+        if (this.powerPoll !== poll || this.conn !== connection) return;
+      }
       const tgridpower = await this.conn.queryFloat32(Identifier.TOTAL_GRID_POWER_W);
       if (this.powerPoll !== poll) return;
       await this.setCapabilityValue('total_grid_power', Math.round(tgridpower));
       if (this.powerPoll !== poll) return;
 
       // Household load (keep custom capability)
+      if (deliveryMonitor.pending.has(this.conn)) {
+        await deliveryMonitor.pending.get(this.conn);
+        if (this.powerPoll !== poll || this.conn !== connection) return;
+      }
       const loadhousehold = await this.conn.queryFloat32(Identifier.LOAD_HOUSEHOLD_POWER_W);
       if (this.powerPoll !== poll) return;
       await this.setCapabilityValue('load_household', Math.round(loadhousehold));
       if (this.powerPoll !== poll) return;
 
       // SOC Strategy
+      if (deliveryMonitor.pending.has(this.conn)) {
+        await deliveryMonitor.pending.get(this.conn);
+        if (this.powerPoll !== poll || this.conn !== connection) return;
+      }
       const deviceSOCStrategy = await this.conn.query(Identifier.POWER_MNG_SOC_STRATEGY);
       if (this.powerPoll !== poll) return;
       await this.setCapSOCStrategy(deviceSOCStrategy);
@@ -217,8 +240,16 @@ class MyDevice extends RCTDevice {
       }
 
       // Solar power (keep custom capability)
+      if (deliveryMonitor.pending.has(this.conn)) {
+        await deliveryMonitor.pending.get(this.conn);
+        if (this.powerPoll !== poll || this.conn !== connection) return;
+      }
       const solarpowera = await this.conn.queryFloat32(Identifier.SOLAR_GEN_A_POWER_W);
       if (this.powerPoll !== poll) return;
+      if (deliveryMonitor.pending.has(this.conn)) {
+        await deliveryMonitor.pending.get(this.conn);
+        if (this.powerPoll !== poll || this.conn !== connection) return;
+      }
       const solarpowerb = await this.conn.queryFloat32(Identifier.SOLAR_GEN_B_POWER_W);
       if (this.powerPoll !== poll) return;
       const solarpower = solarpowera + solarpowerb;
@@ -230,6 +261,13 @@ class MyDevice extends RCTDevice {
     } catch (error) {
       if (this.powerPoll !== poll) return;
       this.powerSample = null;
+      // The transport already destroyed the timed-out stream. Closing the
+      // pool here can retire a queued peer's replacement connection.
+      if (error.code === 'RCT_RX_TIMEOUT') {
+        this.log('Battery poll receive timeout', error);
+        await this.setUnavailable('Device is currently unavailable due to an error.');
+        return;
+      }
       await this.handleConnectionError(error);
     }
   }
@@ -327,19 +365,72 @@ class MyDevice extends RCTDevice {
     return modeControl.matchesGridCharge(this, watts);
   }
 
-  async readDelivery() {
+  async readDelivery(trace = {}, valid = () => true) {
+    trace.phase = 'connect';
     await this.ensureConnection({ throwOnError: true });
     const { conn } = this;
     const began = Date.now();
-    const [raw, gridW] = await Promise.all([Identifier.BATTERY_POWER_W, Identifier.TOTAL_GRID_POWER_W]
-      .map((register) => {
+    trace.queuedAt = began;
+    trace.phase = 'queue';
+    const check = () => {
+      if (!valid()) throw new Error('Expired delivery read');
+    };
+    check();
+    // Read both registers in one FIFO job. Earlier jobs can repopulate
+    // the cache after a caller-side eviction.
+    let socket = conn.conn;
+    const checkSource = () => {
+      if (this.conn !== conn || Date.now() < began) throw new Error('Delivery source changed');
+      if (socket !== conn.conn || socket?.destroyed) {
+        const error = new Error('Delivery source changed');
+        const retired = socket?.destroyed && conn.conn === null;
+        if (retired || (socket && conn.conn && socket !== conn.conn && !conn.conn.destroyed)) {
+          error.code = 'RCT_DELIVERY_SOCKET_ROTATED';
+        }
+        throw error;
+      }
+    };
+    const registers = [Identifier.BATTERY_POWER_W, Identifier.TOTAL_GRID_POWER_W];
+    const readPair = async () => {
+      trace.queueMs = Date.now() - began;
+      if (socket === null && conn.conn === null && this.conn === conn) {
+        check();
+        await conn.connect();
+        socket = conn.conn;
+        if (!socket) throw new Error('Delivery source changed');
+      }
+      trace.pairAt = Date.now();
+      const pair = [];
+      for (const register of registers) {
+        checkSource();
+        check();
+        trace.phase = pair.length ? 'grid' : 'battery';
+        const start = Date.now();
+        trace.registerAt = start;
+        if (start - trace.pairAt > 5000) throw new Error('Invalid delivery pair');
+        conn.cache.entries.delete(register.id);
+        try {
+          pair.push(await conn._queryNow(register));
+        } finally {
+          trace[`${trace.phase}Ms`] = Date.now() - start;
+        }
+      }
+      checkSource();
+      return pair;
+    };
+    const [raw, gridW] = conn._enqueueRequest && conn._queryNow
+      ? await deliveryMonitor.priority(conn, () => conn._enqueueRequest(readPair))
+      : await Promise.all(registers.map((register) => {
         conn.cache.entries.delete(register.id);
         return conn.queryFloat32(register);
       }));
     const at = Date.now();
-    if (conn !== this.conn || at < began || !Number.isFinite(raw)) throw new Error('Invalid delivery pair');
+    if (conn !== this.conn || at < began) throw new Error('Delivery source changed');
+    trace.phase = 'validate';
+    checkSource();
+    if (!Number.isFinite(raw)) throw new Error('Invalid delivery pair');
     return {
-      batteryW: -raw, gridW, at, span: at - began,
+      batteryW: -raw, gridW, at, span: at - (trace.pairAt ?? began),
     };
   }
 
@@ -355,6 +446,19 @@ class MyDevice extends RCTDevice {
   }
 
   // Control must not reuse a persisted Homey capability or substitute tower 1 on failure.
+  getDisplayReading() {
+    const data = this.displayReading;
+    if (!data || this.deleted || data.connection !== this.conn || data.lifecycle !== this.lifecycle
+      || data.socket !== this.conn?.conn || data.socket?.destroyed || !this.getAvailable()) return null;
+    const { measuredAt, stored, total } = data.snapshot;
+    const age = Date.now() - measuredAt;
+    const limit = 1000 * (Number(this.getSetting('polling_interval')) || 60) + 10000;
+    if (!(age >= 0 && age <= limit && total > 0 && stored >= 0 && stored <= total)) return null;
+    return {
+      measuredAt, currentSoc: stored / total, storedKWh: stored, batteryCapacity: total,
+    };
+  }
+
   setControlTowers(capacities) {
     this._controlTowerCount = capacities.length;
     this.controlCapacities = capacities;
@@ -366,7 +470,7 @@ class MyDevice extends RCTDevice {
     const { conn, lifecycle } = this;
     const socket = conn.conn;
     const read = async (register) => {
-      const { value, started } = await towerSoc(this, register, { fresh: !sample || sample.fresh });
+      const { value, started } = await towerSoc(this, register, { fresh: !sample || sample.fresh, sample });
       if (this.deleted || this.lifecycle !== lifecycle || this.conn !== conn || conn.conn !== socket
         || socket?.destroyed) throw new Error('Battery source changed');
       if (sample) sample.started = Math.min(sample.started, started);

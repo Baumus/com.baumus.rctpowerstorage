@@ -2,6 +2,8 @@
 
 'use strict';
 
+const slotDelivery = require('../drivers/energy-optimizer/services/slot-delivery');
+const { checkActiveSoc } = require('../drivers/energy-optimizer/services/strategy-execution');
 const readInputs = require('../drivers/energy-optimizer/services/decision-inputs');
 
 jest.mock('homey', () => ({
@@ -21,7 +23,7 @@ const { optimizeStrategyWithLp } = require('../drivers/energy-optimizer/plan-wor
 const Optimizer = require('../drivers/energy-optimizer/device');
 const towerSoc = require('../lib/tower-soc');
 const Battery = require('../drivers/rct-power-storage-dc/device');
-const { Identifier, SOCStrategy } = require('../lib/rctjavalib/datagram');
+const { Identifier, SOCStrategy, BatteryStatus } = require('../lib/rctjavalib/datagram');
 
 const Connection = require('../lib/rctjavalib/connection');
 const Parser = require('../lib/rctjavalib/parse');
@@ -1098,6 +1100,297 @@ describe('Energy Optimizer tile', function() {
     await discharge(0.1);
   });
 
+  test('invalid plan retains measured charge exactly once without delaying release', async function() {
+    jest.setSystemTime(new Date('2025-01-15T17:00:00Z'));
+    const { host, conn } = await metered();
+    await jest.advanceTimersByTimeAsync(30000);
+    const slot = host.delivery;
+    expect(slot.grid).toBeGreaterThan(0);
+    const releasing = host.invalidPlan(host.controlEpoch);
+    expect(host.delivery).toBeNull();
+    await releasing;
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    await host.invalidPlan(host.controlEpoch);
+    expect(host.recentGridAttempts || []).toHaveLength(1);
+    expect(host.recentGridAttempts[0]).toMatchObject({
+      start: slot.start, estimatedGridKWh: slot.grid, reason: 'Invalid plan',
+    });
+  });
+
+  test('reconcile target stop retains measured grid charge exactly once', async function() {
+    jest.setSystemTime(new Date('2025-01-15T17:00:00Z'));
+    const { host, battery, conn } = await metered();
+    await jest.advanceTimersByTimeAsync(30000);
+    const slot = host.delivery;
+    expect(slot.grid).toBeGreaterThan(0);
+    expect(await checkActiveSoc(host, host.controlEpoch)).toBe(true);
+    battery.readControlSoc = async () => 100;
+    await host.reconcileSlot(host.controlEpoch, slot.start);
+    expect(host.delivery).toBeNull();
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    expect(host.recentGridAttempts).toHaveLength(1);
+    expect(host.recentGridAttempts[0]).toMatchObject({ start: slot.start, estimatedGridKWh: slot.grid });
+  });
+
+  test('reconcile limit records once even when switched off during release', async function() {
+    jest.setSystemTime(new Date('2025-01-15T17:00:00Z'));
+    const { host, toggle, conn } = await metered();
+    await jest.advanceTimersByTimeAsync(30000);
+    const slot = host.delivery;
+    slot.budget = slot.grid;
+    const gate = Promise.withResolvers();
+    const entered = Promise.withResolvers();
+    const clear = host.clearOverride.bind(host);
+    jest.spyOn(host, 'clearOverride').mockImplementationOnce(async (...args) => {
+      entered.resolve();
+      await gate.promise;
+      return clear(...args);
+    });
+    const running = host.reconcileSlot(host.controlEpoch, slot.start);
+    await entered.promise;
+    expect(host.delivery).toBeNull();
+    const off = toggle(false);
+    gate.resolve();
+    await Promise.all([running, off]);
+    await jest.advanceTimersByTimeAsync(60000);
+    expect(host.recentGridAttempts).toHaveLength(1);
+    expect(host.recentGridAttempts[0]).toMatchObject({
+      start: slot.start, reason: 'Reconcile delivery limit', estimatedGridKWh: slot.grid,
+    });
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
+  test('accounting failure does not prevent protective reconcile release', async function() {
+    jest.setSystemTime(new Date('2025-01-15T17:00:00Z'));
+    const { host, conn, battery } = await metered();
+    await jest.advanceTimersByTimeAsync(30000);
+    battery.readControlSoc = async () => 100;
+    const failure = new Error('accounting unavailable');
+    const record = jest.spyOn(slotDelivery, 'record')
+      .mockImplementationOnce(() => {
+        throw failure;
+      });
+    try {
+      await host.reconcileSlot(host.controlEpoch, host.delivery.start);
+      expect(host.error).toHaveBeenCalledWith('Reconciliation accounting failed', failure);
+      expect(host.delivery).toBeNull();
+      expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    } finally {
+      record.mockRestore();
+    }
+  });
+
+  test('pending handback preserves a running charge exactly once without redispatch', async function() {
+    const { host, conn } = await metered();
+    const slot = host.delivery;
+    const release = host.releaseOverride.bind(host);
+    host.releaseOverride = async () => {
+      slotDelivery.stop(host);
+      host.releasePending = true;
+    };
+    const soc = slot.battery.readControlSoc;
+    slot.battery.readControlSoc = async () => null;
+    await checkActiveSoc(host, host.controlEpoch);
+    expect(host.releasePending).toBe(true);
+    expect(host.delivery).toBeNull();
+    expect(host.recentGridAttempts).toHaveLength(1);
+    expect(host.recentGridAttempts[0]).toMatchObject({
+      start: slot.start, reason: 'Unknown SoC', estimatedGridKWh: slot.grid,
+    });
+    expect(conn.write.mock.calls).toEqual(full);
+    slot.battery.readControlSoc = soc;
+    host.releaseOverride = release;
+    await checkActiveSoc(host, host.controlEpoch);
+    expect(host.recentGridAttempts).toHaveLength(1);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
+  test('measured charge survives a failed handback readback and reconciliation exactly once', async function() {
+    const { host, conn, battery } = await metered();
+    await jest.advanceTimersByTimeAsync(30000);
+    const slot = host.delivery;
+    expect(slot.grid).toBeCloseTo(0.05, 9);
+    conn.query.mockResolvedValueOnce('External').mockResolvedValueOnce(-6000)
+      .mockResolvedValueOnce(1).mockResolvedValueOnce('External');
+    jest.spyOn(battery, 'readControlSoc').mockResolvedValueOnce(null);
+    await checkActiveSoc(host, host.controlEpoch);
+    expect(host.releasePending).toBe(true);
+    expect(host.delivery).toBeNull();
+    expect(host.recentGridAttempts).toHaveLength(1);
+    expect(host.recentGridAttempts[0]).toMatchObject({
+      start: slot.start, reason: 'Unknown SoC', measured: true, estimatedGridKWh: slot.grid,
+    });
+    battery.conn = conn;
+    await jest.advanceTimersByTimeAsync(2000);
+    expect(host.releasePending).toBe(false);
+    expect(host.recentGridAttempts).toHaveLength(1);
+    expect(host.recentGridAttempts[0].estimatedGridKWh).toBeCloseTo(0.05, 9);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
+  async function activeTowerTimeout(fraction, reconcile = false) {
+    const { host, conn, battery } = await metered();
+    const wire = new Connection('offline.invalid', 1, 0);
+    wire.connect = async () => {
+      wire.conn = {
+        destroy() {
+          this.destroyed = true;
+        },
+      };
+    };
+    await wire.connect();
+    const original = wire.conn;
+    let sends = 0;
+    wire.send = async () => {
+      sends += 1;
+      if (sends === 1 || fraction === null) return;
+      wire._handleDatagram({ cmd: Command.RESPONSE, id: Identifier.BATTERY_TOWER_1_SOC.id, float32: () => fraction });
+    };
+    const source = { conn: wire, ensureConnection: async () => true, _controlTowerCount: 1 };
+    Object.defineProperty(conn, 'conn', { get: () => wire.conn });
+    const priorRead = battery.readControlSoc.bind(battery);
+    battery.readControlSoc = (...args) => (args[1] ? Battery.prototype.readControlSoc.apply(source, args) : priorRead(...args));
+    const check = reconcile ? host.reconcileSlot(host.controlEpoch, host.delivery.start)
+      : checkActiveSoc(host, host.controlEpoch);
+    await jest.advanceTimersByTimeAsync(10001);
+    await check;
+    expect(original.destroyed).toBe(true);
+    expect(sends).toBe(2);
+    expect(conn.write.mock.calls).toEqual(fraction === 0.5 ? full : [...full, ...normal]);
+  }
+
+  test('reconciliation after tower reconnect: 0.5', async function() {
+    await activeTowerTimeout(0.5, true);
+  });
+
+  test('reconciliation after tower reconnect: 0.99', async function() {
+    await activeTowerTimeout(0.99, true);
+  });
+
+  test('reconciliation after tower reconnect: null', async function() {
+    await activeTowerTimeout(null, true);
+  });
+
+  test('reconciliation after tower reconnect: 0.08', async function() {
+    await activeTowerTimeout(0.08, true);
+  });
+
+  test('active tower timeout recovers on a fresh socket', async function() {
+    await activeTowerTimeout(0.5);
+  });
+  test('active tower timeout cannot mask a high reading', async function() {
+    await activeTowerTimeout(0.99);
+  });
+  test('active tower timeout twice releases at the original deadline', async function() {
+    await activeTowerTimeout(null);
+  });
+
+  test('reconciliation distinguishes missing SoC from invalid planning and releases control', async function() {
+    const { host, conn, report } = await metered();
+    host.controlledBattery.readControlSoc = jest.fn().mockResolvedValue(null);
+    await host.reconcileSlot(host.controlEpoch, host.delivery.start);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    expect(report().reason).toBe('Unknown SoC');
+  });
+
+  async function queuedSoc(delay, fraction) {
+    const { host, conn } = await metered();
+    conn.conn = { destroyed: false };
+    let rotate = true;
+    let firstSoc = true;
+    conn._enqueueRequest = async (run) => {
+      if (rotate) {
+        rotate = false;
+        conn.conn.destroyed = true;
+        conn.conn = { destroyed: false };
+      }
+      return run();
+    };
+    conn._queryNow = jest.fn(async (id) => {
+      if (id !== Identifier.BATTERY_TOWER_1_SOC) {
+        return id !== power && id.type === 'float32' ? conn.queryFloat32(id) : conn.query(id);
+      }
+      if (firstSoc) {
+        firstSoc = false;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
+      return fraction;
+    });
+    const check = checkActiveSoc(host, host.controlEpoch);
+    await jest.advanceTimersByTimeAsync(delay + 1);
+    await check;
+    return { host, conn };
+  }
+
+  test('active SoC queued behind reconnect reads fresh on the replacement stream', async function() {
+    const { host, conn } = await queuedSoc(200, 0.5);
+    expect(host.delivery?.running).toBe(true);
+    expect(conn._queryNow).toHaveBeenCalledWith(Identifier.BATTERY_TOWER_1_SOC);
+    expect(conn.write.mock.calls).toEqual(full);
+  });
+
+  test('active SoC retry cannot extend timeout', async function() {
+    const { conn } = await queuedSoc(10001, 0.5);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
+  test('active SoC retry cannot ignore a high reading', async function() {
+    const high = await queuedSoc(100, 0.99);
+    expect(high.conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
+  test('socket rotation discards the partial pair and retries without a second dispatch', async function() {
+    const { conn, host, report } = await metered();
+    conn.conn = {};
+    conn._enqueueRequest = async (run) => run();
+    conn._queryNow = jest.fn(async (id) => (id !== power && id.type === 'float32' ? conn.queryFloat32(id) : conn.query(id))).mockImplementationOnce(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10000));
+      conn.conn = {};
+      return -6000;
+    });
+    await jest.advanceTimersByTimeAsync(18000);
+    expect(host.delivery?.running).toBe(true);
+    expect(conn._queryNow).toHaveBeenCalledTimes(3);
+    expect(host.delivery.grid).toBe(0);
+    expect(conn.write.mock.calls).toEqual(full);
+    await jest.advanceTimersByTimeAsync(42000);
+    expect(report().unobservedMs).toBe(17000);
+    expect(report().reason).toBe('Delivery deadline');
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
+  test('transient missing power recovers without dispatch or crediting the gap', async function() {
+    const { conn, host, report } = await metered();
+    conn.queryFloat32.mockRejectedValueOnce(new Error('Receive timed out'));
+    await jest.advanceTimersByTimeAsync(8000);
+    expect(host.delivery.running).toBe(true);
+    expect(host.delivery.grid).toBe(0);
+    expect(conn.write.mock.calls).toEqual(full);
+    await jest.advanceTimersByTimeAsync(52000);
+    expect(report().unobservedMs).toBe(7000);
+    expect(report().missedSamples).toBe(1);
+    expect(report().reason).toBe('Delivery deadline');
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
+  test('a shorter charging window ends even during a measurement gap', async function() {
+    const { conn, meter, report } = await metered({ left: 30 });
+    meter.gridW = NaN;
+    await jest.advanceTimersByTimeAsync(30000);
+    expect(report().reason).toBe('Delivery deadline');
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
+  test('invalid readings cannot renew the 60 second watchdog', async function() {
+    const { conn, meter, report } = await metered({ budget: 0.2 });
+    meter.gridW = NaN;
+    await jest.advanceTimersByTimeAsync(59999);
+    expect(conn.write.mock.calls).toEqual(full);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(report().reason).toBe('Meter unavailable');
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
   test('transport rejection after ACK is not a power shortfall', async function() {
     const {
       conn, host, report,
@@ -1144,6 +1437,18 @@ describe('Energy Optimizer tile', function() {
     await jest.advanceTimersByTimeAsync(10000);
     await host.executeOptimizationStrategy();
     await jest.advanceTimersByTimeAsync(50000);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+  });
+
+  test('watchdog records an outstanding read without waiting for transport', async function() {
+    const { battery, report, conn } = await metered({ budget: 0.2 });
+    battery.readDelivery = async (trace) => {
+      trace.phase = 'grid';
+      return new Promise(() => {});
+    };
+    await jest.advanceTimersByTimeAsync(60000);
+    expect(report().diagnostics.pending).toMatchObject({ phase: 'grid', elapsedMs: 55000 });
+    expect(report().reason).toBe('Meter unavailable');
     expect(conn.write.mock.calls).toEqual([...full, ...normal]);
   });
 
@@ -1383,7 +1688,11 @@ describe('Energy Optimizer tile', function() {
         if (delay === 'stop') await new Promise((resolve) => setTimeout(resolve, 500));
         if (delay === 'status') await wait();
         if (delay === 'prefix' && sent.length === 1) await wait();
-        if (delay === 'connect') conn.conn = null;
+        // _receive is armed before send; switch sockets only after dispatch.
+        if (delay === 'connect') {
+          await Promise.resolve();
+          conn.conn = { ...socket };
+        }
         if (!['prefix', 'unknown'].includes(delay)) delay = null;
       }
       return new Datagram(Command.RESPONSE, id, data.get(id));
@@ -1952,4 +2261,90 @@ describe('Energy Optimizer tile', function() {
     await toggle(false);
     expect(conn.write).not.toHaveBeenCalled();
   });
+});
+
+test.each(['owner-store', 'optimizer-warning', 'override-store', 'battery-warning'])(
+  'confirmed release survives %s without another release after polling or reboot', async (stage) => {
+    const {
+      boot, battery, values, conn,
+    } = fixture();
+    const { host } = await boot();
+    for (const [reg, value] of charge) values.set(reg, value);
+    await host.setStoreValue('controlled_battery', 'battery');
+    host.controlledId = 'battery';
+    host.releasePending = true;
+    await battery.setStoreValue('optimizer_override', { uncertain: true });
+    const target = stage.startsWith('owner') || stage.startsWith('optimizer') ? host : battery;
+    target[stage.endsWith('store') ? 'unsetStoreValue' : 'unsetWarning'].mockRejectedValueOnce(new Error(stage));
+    const spy = jest.spyOn(modes, 'release');
+    try {
+      await host.releaseOverride(true);
+      expect(host.releasePending).toBe(false);
+      expect(host.recoveryEvents.map((e) => e.stage)).toContain(stage);
+      expect(conn.write.mock.calls).toEqual(normal);
+      for (const [reg, value] of hold) values.set(reg, value);
+      await host.updateDeviceData();
+      await boot();
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(conn.write.mock.calls).toEqual(normal);
+    } finally {
+      spy.mockRestore();
+    }
+  },
+);
+
+test('slow startup stays single-flight and a cancelled start cannot regain control', async function() {
+  jest.useFakeTimers();
+  const { boot, conn } = fixture();
+  const { host } = await boot();
+  const prices = Promise.withResolvers();
+  host.fetchPricesFromTibber.mockImplementationOnce(() => prices.promise);
+  try {
+    const start = host.startOptimizer();
+    await jest.advanceTimersByTimeAsync(93000);
+    await host.startOptimizer();
+    expect(host.fetchPricesFromTibber).toHaveBeenCalledTimes(1);
+    expect(host.recoveryEvents.some((e) => e.outcome === 'slow')).toBe(true);
+    host.cancelControl();
+    prices.resolve(true);
+    await start;
+    expect(conn.write).not.toHaveBeenCalled();
+  } finally {
+    host.cancelControl();
+    jest.useRealTimers();
+  }
+});
+
+test.each([8, 1024])('calibration %i pauses handback until a normal status', async (code) => {
+  jest.useFakeTimers();
+  try {
+    const { boot, values, conn } = fixture();
+    const { host, caps } = await boot();
+    host.controlledId = 'battery';
+    for (const [reg, value] of charge) values.set(reg, value);
+    const write = jest.spyOn(conn, 'writeMode').mockRejectedValueOnce(Object.assign(
+      new Error(`Current status: ${BatteryStatus.decode(code)}`),
+      { code: 'BATTERY_NOT_NORMAL', modeResult: { outcome: 'blocked', verified: 0 } },
+    ));
+    await host.releaseOverride(true);
+    expect(caps.optimizer_status).toBe(`status.battery_${code}`);
+    await host.updateDeviceData();
+    for (const value of [8, 1024, 2048, null]) {
+      jest.advanceTimersByTime(60000);
+      if (value === null) conn.query.mockRejectedValueOnce(new Error('offline'));
+      else values.set(Identifier.BATTERY_STATUS, value);
+      await host.updateDeviceData();
+      expect(host.batteryPause.code).toBe(value);
+      expect(host.releasePending).toBe(true);
+      expect(write).toHaveBeenCalledTimes(1);
+    }
+    values.set(Identifier.BATTERY_STATUS, 0);
+    jest.advanceTimersByTime(60000);
+    await host.updateDeviceData();
+    expect(host.batteryPause).toBeNull();
+    expect(host.releasePending).toBe(false);
+    expect(conn.write.mock.calls).toEqual(normal);
+  } finally {
+    jest.useRealTimers();
+  }
 });
