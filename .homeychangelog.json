@@ -1,4 +1,8 @@
 {
+  "4.7.30": {
+    "en": "Keep a new inverter connection open when an earlier battery poll times out.",
+    "de": "Eine neue Verbindung zum Wechselrichter bleibt erhalten, wenn eine frühere Batterieabfrage das Zeitlimit überschreitet."
+  },
   "4.7.29": {
     "en": "Retry the battery level check once after a reconnect during charging and distinguish missing readings from invalid plans.",
     "de": "Nach einer Wiederverbindung während des Ladens prüft der Optimierer den Ladestand einmal erneut und unterscheidet fehlende Messwerte von ungültigen Plänen."

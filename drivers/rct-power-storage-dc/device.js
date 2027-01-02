@@ -261,6 +261,13 @@ class MyDevice extends RCTDevice {
     } catch (error) {
       if (this.powerPoll !== poll) return;
       this.powerSample = null;
+      // The transport already destroyed the timed-out stream. Closing the
+      // pool here can retire a queued peer's replacement connection.
+      if (error.code === 'RCT_RX_TIMEOUT') {
+        this.log('Battery poll receive timeout', error);
+        await this.setUnavailable('Device is currently unavailable due to an error.');
+        return;
+      }
       await this.handleConnectionError(error);
     }
   }
