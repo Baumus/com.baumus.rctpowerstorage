@@ -1228,7 +1228,7 @@ describe('Energy Optimizer tile', function() {
     expect(conn.write.mock.calls).toEqual([...full, ...normal]);
   });
 
-  async function activeTowerTimeout(fraction) {
+  async function activeTowerTimeout(fraction, reconcile = false) {
     const { host, conn, battery } = await metered();
     const wire = new Connection('offline.invalid', 1, 0);
     wire.connect = async () => {
@@ -1250,13 +1250,30 @@ describe('Energy Optimizer tile', function() {
     Object.defineProperty(conn, 'conn', { get: () => wire.conn });
     const priorRead = battery.readControlSoc.bind(battery);
     battery.readControlSoc = (...args) => (args[1] ? Battery.prototype.readControlSoc.apply(source, args) : priorRead(...args));
-    const check = checkActiveSoc(host, host.controlEpoch);
+    const check = reconcile ? host.reconcileSlot(host.controlEpoch, host.delivery.start)
+      : checkActiveSoc(host, host.controlEpoch);
     await jest.advanceTimersByTimeAsync(10001);
     await check;
     expect(original.destroyed).toBe(true);
     expect(sends).toBe(2);
     expect(conn.write.mock.calls).toEqual(fraction === 0.5 ? full : [...full, ...normal]);
   }
+
+  test('reconciliation after tower reconnect: 0.5', async function() {
+    await activeTowerTimeout(0.5, true);
+  });
+
+  test('reconciliation after tower reconnect: 0.99', async function() {
+    await activeTowerTimeout(0.99, true);
+  });
+
+  test('reconciliation after tower reconnect: null', async function() {
+    await activeTowerTimeout(null, true);
+  });
+
+  test('reconciliation after tower reconnect: 0.08', async function() {
+    await activeTowerTimeout(0.08, true);
+  });
 
   test('active tower timeout recovers on a fresh socket', async function() {
     await activeTowerTimeout(0.5);
@@ -1266,6 +1283,14 @@ describe('Energy Optimizer tile', function() {
   });
   test('active tower timeout twice releases at the original deadline', async function() {
     await activeTowerTimeout(null);
+  });
+
+  test('reconciliation distinguishes missing SoC from invalid planning and releases control', async function() {
+    const { host, conn, report } = await metered();
+    host.controlledBattery.readControlSoc = jest.fn().mockResolvedValue(null);
+    await host.reconcileSlot(host.controlEpoch, host.delivery.start);
+    expect(conn.write.mock.calls).toEqual([...full, ...normal]);
+    expect(report().reason).toBe('Unknown SoC');
   });
 
   async function queuedSoc(delay, fraction) {

@@ -740,7 +740,7 @@ class EnergyOptimizerDevice extends RCTDevice {
     }
   }
 
-  async invalidPlan(epoch) {
+  async invalidPlan(epoch, interruptionReason = 'Invalid plan') {
     if (epoch !== this.controlEpoch || this.controlStopped) return false;
     this._lastStrategyInputHash = null;
     if (!this.currentStrategy?.invalid) this.currentStrategy = null;
@@ -749,7 +749,7 @@ class EnergyOptimizerDevice extends RCTDevice {
     const release = this.releaseOverride(true);
     if (interrupted?.charge && interrupted.running) {
       try {
-        delivery.record(this, interrupted, 'Invalid plan');
+        delivery.record(this, interrupted, interruptionReason);
       } catch (error) {
         this.error('Invalid plan accounting failed', error);
       }
@@ -887,10 +887,10 @@ class EnergyOptimizerDevice extends RCTDevice {
       await this.invalidPlan(epoch);
       return;
     }
-    const { value, expires } = await strategyExecutionService.sampleSoc(this, battery);
+    const { value, expires } = await strategyExecutionService.sampleSoc(this, battery, false, active);
     if (!current()) return;
     if (value === null || !inputs.current()) {
-      await this.invalidPlan(epoch);
+      await this.invalidPlan(epoch, value === null ? 'Unknown SoC' : 'Decision inputs changed');
       return;
     }
     const releaseAndRecord = async (reason) => {

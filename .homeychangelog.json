@@ -1,4 +1,8 @@
 {
+  "4.7.29": {
+    "en": "Retry the battery level check once after a reconnect during charging and distinguish missing readings from invalid plans.",
+    "de": "Nach einer Wiederverbindung während des Ladens prüft der Optimierer den Ladestand einmal erneut und unterscheidet fehlende Messwerte von ungültigen Plänen."
+  },
   "4.7.28": {
     "en": "Restore reserve protection after returning control to the inverter without repeating a charging decision.",
     "de": "Der Optimierer stellt nach der Rückgabe an den Wechselrichter den Reserveschutz wieder her, ohne eine Ladeentscheidung zu wiederholen."
